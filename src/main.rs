@@ -3,6 +3,7 @@
 
 mod audio;
 mod calendar;
+mod cli;
 mod data;
 #[cfg(target_os = "macos")] // 分享卡生成只为 macOS 分享面板服务
 mod share;
@@ -16,7 +17,7 @@ use data::FetchMsg;
 pub const WN: [&str; 7] = ["日", "一", "二", "三", "四", "五", "六"];
 
 /// 底部 dock 四视图（对齐 H5：日历/列表/讲道/关于；语音搜索为网页端专属）
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
     Cal,
     List,
@@ -25,7 +26,7 @@ pub enum View {
 }
 
 /// 主题三档（对齐 H5 关于页开关：跟随系统/明亮/暗）
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum ThemeMode {
     Auto,
     Light,
@@ -49,22 +50,38 @@ pub struct App {
     pub m: u32,
     pub sel: Option<String>,
     pub colors: theme::Colors,
+    /// CLI 注入：启动后打开指定活动详情（events 到达时兑现一次）
+    pending_open: Option<String>,
+    /// CLI 注入：启动后播放指定讲道（sermons 到达时兑现一次；序号 1 起或标题子串）
+    pending_play: Option<String>,
+    /// CLI --date 注入的选中日期不被 resel() 覆盖
+    skip_resel: bool,
     fonts_done: bool,
 }
 
 impl App {
-    fn new() -> Self {
+    fn new(opts: cli::GuiOpts) -> Self {
         let today = calendar::key_of(Self::now_ts_static());
-        let (y, m) = (
-            today[0..4].parse().unwrap_or(2026),
-            today[5..7].parse().unwrap_or(1),
-        );
+        let (y, m, sel, skip_resel) = match opts.date.as_deref() {
+            Some(d) => (
+                d[0..4].parse().unwrap_or(2026),
+                d[5..7].parse().unwrap_or(1),
+                Some(d.to_owned()),
+                true,
+            ),
+            None => (
+                today[0..4].parse().unwrap_or(2026),
+                today[5..7].parse().unwrap_or(1),
+                Some(today.clone()),
+                false,
+            ),
+        };
         let (tx, rx) = mpsc::channel();
         let mut app = Self {
             tx: tx.clone(),
             rx,
-            view: View::Cal,
-            theme_mode: ThemeMode::Auto,
+            view: opts.view.unwrap_or(View::Cal),
+            theme_mode: opts.theme.unwrap_or(ThemeMode::Auto),
             events: None,
             error: None,
             sermons: None,
@@ -75,8 +92,11 @@ impl App {
             audio: audio::spawn(),
             y,
             m,
-            sel: Some(today),
+            sel,
             colors: theme::DARK,
+            pending_open: opts.open_event,
+            pending_play: opts.play,
+            skip_resel,
             fonts_done: false,
         };
         app.start_events();
@@ -133,14 +153,40 @@ impl App {
         loop {
             match self.rx.try_recv() {
                 Ok(FetchMsg::Events(Ok(v))) => {
-                    self.events = Some(std::sync::Arc::new(v));
+                    let arc = std::sync::Arc::new(v);
+                    self.events = Some(arc.clone());
                     self.error = None;
-                    self.resel();
+                    if let Some(id) = self.pending_open.take() {
+                        match arc.iter().find(|e| e.id == id) {
+                            Some(ev) => self.detail = Some(ev.clone()),
+                            None => eprintln!("[cli] --open-event: 未找到活动 {id}"),
+                        }
+                    } else if !self.skip_resel {
+                        self.resel();
+                    }
                 }
                 Ok(FetchMsg::Events(Err(e))) => self.error = Some(e),
                 Ok(FetchMsg::Sermons(Ok(v))) => {
-                    self.sermons = Some(std::sync::Arc::new(v));
+                    let arc = std::sync::Arc::new(v);
+                    self.sermons = Some(arc.clone());
                     self.sermons_error = None;
+                    if let Some(spec) = self.pending_play.take() {
+                        let found = spec
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|n| (1..=arc.len()).contains(n))
+                            .map(|n| arc[n - 1].clone())
+                            .or_else(|| {
+                                arc.iter().find(|s| s.title.contains(&spec)).cloned()
+                            });
+                        match found {
+                            Some(s) => {
+                                eprintln!("[cli] --play: {}", s.title);
+                                self.audio.play(&s.audio, &s.title, &s.link);
+                            }
+                            None => eprintln!("[cli] --play: 未匹配讲道 {spec}"),
+                        }
+                    }
                 }
                 Ok(FetchMsg::Sermons(Err(e))) => self.sermons_error = Some(e),
                 Ok(FetchMsg::Worship(Ok(m))) => self.worship = Some(m),
@@ -290,6 +336,13 @@ fn share_image(_png: Vec<u8>) -> Result<(), String> {
 }
 
 fn main() -> eframe::Result<()> {
+    match cli::dispatch(std::env::args().skip(1).collect()) {
+        cli::Launch::Cli(code) => std::process::exit(code),
+        cli::Launch::Gui(opts) => run_gui(opts),
+    }
+}
+
+fn run_gui(opts: cli::GuiOpts) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // 对齐 alcbc-tauri：420×900 固定竖窗、不可缩放、不可最大化
         viewport: egui::ViewportBuilder::default()
@@ -311,7 +364,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             let _ = cc;
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(opts)))
         }),
     )
 }

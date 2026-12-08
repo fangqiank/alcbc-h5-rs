@@ -27,6 +27,21 @@
 | 序列化 | serde_json（宽松解析，坏记录逐场跳过） |
 | 打包 | winresource（exe 图标）+ NSIS 安装器 + GitHub Actions（Win/macOS） |
 
+## CLI（AI 可指挥）
+
+无参数启动 GUI；带子命令进入 CLI 模式（`--json` 结构化输出、稳定退出码、写操作 `--dry-run`/`--yes` + 操作日志）。全部用法见 **[agent.md](agent.md)**（由 `src/cli.rs` 的 COMMANDS 定义表自动生成，`cargo test` 校验同步）：
+
+```bash
+alcbc-h5-rs query-events --month 2026-12 --json   # 查活动
+alcbc-h5-rs query-sermons --json                  # 查讲道
+alcbc-h5-rs query-worship --json                  # 查节目单
+alcbc-h5-rs export-ics <id> --dry-run             # 预览导出日历
+alcbc-h5-rs export-ics <id> --yes                 # 落盘 + 操作日志
+alcbc-h5-rs --view preach --play 1                # GUI 旗标：启动即播讲道
+```
+
+退出码：0 成功 · 2 参数错 · 3 歧义需人工 · 4 资源不存在/网络不可达 · 5 I/O。
+
 ## 构建
 
 ```bash

@@ -1769,7 +1769,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 col(Color32::WHITE),
             );
             if bresp.clicked() && !over {
-                let ics = build_ics(&ev);
+                let ics = crate::data::build_ics(&ev);
                 let path = std::env::temp_dir().join("alcbc-event.ics");
                 let _ = std::fs::write(&path, ics);
                 open_url(&path.to_string_lossy());
@@ -2026,47 +2026,4 @@ fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
     (first, rows)
 }
 
-/// H5 buildICS 桌面等价：生成 .ics 文本（UTC 时间戳 → UTC DTSTART/DTEND）
-fn build_ics(ev: &Event) -> String {
-    let utc = |ts: i64| -> String {
-        let days = ts.div_euclid(86_400);
-        let secs = ts.rem_euclid(86_400);
-        let (y, m, d) = crate::calendar::civil_from_days(days);
-        format!(
-            "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
-            y,
-            m,
-            d,
-            secs / 3600,
-            secs % 3600 / 60,
-            secs % 60
-        )
-    };
-    format!(
-        "BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//ALCBC//H5//CN
-BEGIN:VEVENT
-UID:alcbc-{}@abundantlifecbc.org
-DTSTAMP:{}
-DTSTART:{}
-DTEND:{}
-SUMMARY:{}
-LOCATION:{}
-END:VEVENT
-END:VCALENDAR
-",
-        ev.id,
-        utc(app_now_for_ics()),
-        utc(ev.start),
-        utc(ev.end),
-        ev.title.replace('\n', " "),
-        ev.location.replace('\n', " ")
-    )
-}
-
-fn app_now_for_ics() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+// H5 buildICS 桌面等价：已上提为服务层 data::build_ics（GUI 与 CLI 共用）

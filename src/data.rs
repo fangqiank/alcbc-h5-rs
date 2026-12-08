@@ -61,32 +61,7 @@ pub fn spawn_events(sender: Sender<FetchMsg>) {
 /// 讲道列表：当年 + 去年，clean=1 干净字段
 pub fn spawn_sermons(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
-        let year = crate::calendar::civil_from_days(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs() as i64)
-                / 86_400,
-        )
-        .0;
-        let url = format!(
-            "https://preach.livemessenger.win/api/posts?per_page=10&clean=1&category=preaching{year},preaching{}",
-            year - 1
-        );
-        let r = fetch_json(&url).map(|j| {
-            let arr: Vec<serde_json::Value> = serde_json::from_value(j).unwrap_or_default();
-            arr.iter()
-                .map(|p| Sermon {
-                    title: str_f(p, "title"),
-                    speaker: str_f(p, "speaker"),
-                    date: str_f(p, "date"),
-                    link: str_f(p, "link"),
-                    excerpt: str_f(p, "excerpt"),
-                    image: str_f(p, "image"),
-                    audio: str_f(p, "audio"),
-                })
-                .filter(|s| !s.title.is_empty())
-                .collect::<Vec<Sermon>>()
-        });
+        let r = fetch_sermons();
         match &r {
             Ok(v) => eprintln!("[sermons] fetched {} items", v.len()),
             Err(e) => eprintln!("[sermons] fetch failed: {e}"),
@@ -95,21 +70,40 @@ pub fn spawn_sermons(sender: Sender<FetchMsg>) {
     });
 }
 
+/// 讲道同步版（CLI 直接调用；GUI 走 spawn_sermons）
+pub(crate) fn fetch_sermons() -> Result<Vec<Sermon>, String> {
+    let year = crate::calendar::civil_from_days(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+            / 86_400,
+    )
+    .0;
+    let url = format!(
+        "https://preach.livemessenger.win/api/posts?per_page=10&clean=1&category=preaching{year},preaching{}",
+        year - 1
+    );
+    fetch_json(&url).map(|j| {
+        let arr: Vec<serde_json::Value> = serde_json::from_value(j).unwrap_or_default();
+        arr.iter()
+            .map(|p| Sermon {
+                title: str_f(p, "title"),
+                speaker: str_f(p, "speaker"),
+                date: str_f(p, "date"),
+                link: str_f(p, "link"),
+                excerpt: str_f(p, "excerpt"),
+                image: str_f(p, "image"),
+                audio: str_f(p, "audio"),
+            })
+            .filter(|s| !s.title.is_empty())
+            .collect::<Vec<Sermon>>()
+    })
+}
+
 /// 主日节目单：官网端点（1h 缓存），map = { 卡尔加里日期: 节目单文本 }
 pub fn spawn_worship(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
-        let url = "https://www.abundantlifecbc.org/wp-json/eventon/worship";
-        let _ = sender.send(FetchMsg::Worship(fetch_json(url).map(|j| {
-            let mut map = std::collections::HashMap::new();
-            if let Some(m) = j.get("map").and_then(serde_json::Value::as_object) {
-                for (k, v) in m {
-                    if let Some(s) = v.as_str() {
-                        map.insert(k.clone(), s.to_owned());
-                    }
-                }
-            }
-            map
-        })));
+        let _ = sender.send(FetchMsg::Worship(fetch_worship()));
     });
 }
 
@@ -158,7 +152,22 @@ fn str_f(v: &serde_json::Value, key: &str) -> String {
         .to_owned()
 }
 
-fn fetch_all() -> Result<Vec<Event>, String> {
+/// 节目单 map 同步版（CLI 直接调用；GUI 走 spawn_worship）
+pub(crate) fn fetch_worship() -> Result<std::collections::HashMap<String, String>, String> {
+    fetch_json("https://www.abundantlifecbc.org/wp-json/eventon/worship").map(|j| {
+        let mut map = std::collections::HashMap::new();
+        if let Some(m) = j.get("map").and_then(serde_json::Value::as_object) {
+            for (k, v) in m {
+                if let Some(s) = v.as_str() {
+                    map.insert(k.clone(), s.to_owned());
+                }
+            }
+        }
+        map
+    })
+}
+
+pub(crate) fn fetch_all() -> Result<Vec<Event>, String> {
     let mut last_err = String::from("no source");
     for url in APIS {
         match http_get(url, 20, 5 << 20) {
@@ -306,6 +315,49 @@ fn num_i64(v: Option<&serde_json::Value>) -> Option<i64> {
         serde_json::Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
+}
+
+/// 添加到日历：事件 → RFC5545 ICS 文本（服务层函数，GUI「添加到日历」与 CLI export-ics 共用）
+#[must_use]
+pub fn build_ics(ev: &Event) -> String {
+    let utc = |ts: i64| -> String {
+        let days = ts.div_euclid(86_400);
+        let secs = ts.rem_euclid(86_400);
+        let (y, m, d) = crate::calendar::civil_from_days(days);
+        format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+            y,
+            m,
+            d,
+            secs / 3600,
+            secs % 3600 / 60,
+            secs % 60
+        )
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    format!(
+        "BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//ALCBC//H5//CN
+BEGIN:VEVENT
+UID:alcbc-{}@abundantlifecbc.org
+DTSTAMP:{}
+DTSTART:{}
+DTEND:{}
+SUMMARY:{}
+LOCATION:{}
+END:VEVENT
+END:VCALENDAR
+",
+        ev.id,
+        utc(now),
+        utc(ev.start),
+        utc(ev.end),
+        ev.title.replace('\n', " "),
+        ev.location.replace('\n', " ")
+    )
 }
 
 #[cfg(test)]
