@@ -1873,12 +1873,32 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
         egui::pos2(cx, rect.top() - 8.0 - 13.0),
         egui::vec2(bw, 26.0),
     );
-    ui.painter().rect_filled(brect, 5.0, c.accent);
-    ui.painter().text(
+    let p = ui.painter();
+    p.rect_filled(brect, 4.0, c.accent); // H5 .sp-tip radius 4（近方形小气泡）
+    // 小尾巴：下指三角 12×6（.sp-tip::after；贴边时尾巴也钳在气泡内）
+    let (tw, th) = (12.0, 6.0);
+    let tx = if pct >= 95.0 {
+        brect.right() - 1.0 - tw / 2.0 // .sp-tip.edge-r::after{right:1px}
+    } else if pct <= 5.0 {
+        brect.left() + 8.0 + tw / 2.0 // .sp-tip.edge-l::after{left:8px}
+    } else {
+        brect.center().x
+    };
+    let ty = brect.bottom(); // top:100%
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(tx - tw / 2.0, ty),
+            egui::pos2(tx + tw / 2.0, ty),
+            egui::pos2(tx, ty + th),
+        ],
+        c.accent,
+        Stroke::NONE,
+    ));
+    p.text(
         brect.center(),
         Align2::CENTER_CENTER,
         bubble,
-        FontId::proportional(11.0),
+        FontId::proportional(12.0),
         c.on_accent,
     );
     ui.add_space(4.0);
