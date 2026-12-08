@@ -919,27 +919,26 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
     // 玻璃底 rgba(187,187,188,.12)
     p.rect_filled(rect, 20.0, Color32::from_rgba_unmultiplied(187, 187, 188, 31));
     // inset 堆叠：白细描边 + 顶左高光沿（w90）+ 右下白反光（w80）+ 暗部反射（b20/b10）
+    // 注意半径 20=半高 → 胶囊侧面全为弧线，横线必须收在平直区（±20）内，竖线省略（无处可画）
     p.rect_stroke(rect, 20.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
     p.hline(
-        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        (rect.left() + 21.0)..=(rect.right() - 21.0),
         rect.top() + 1.5,
         (1.5, g(w90)),
     );
-    p.vline(rect.left() + 1.5, (rect.top() + 14.0)..=(rect.bottom() - 14.0), (1.5, g(w90)));
     p.hline(
-        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        (rect.left() + 21.0)..=(rect.right() - 21.0),
         rect.bottom() - 1.5,
         (1.5, g(w80)),
     );
-    p.vline(rect.right() - 1.5, (rect.top() + 14.0)..=(rect.bottom() - 14.0), (2.0, g(b20)));
     p.hline(
-        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        (rect.left() + 21.0)..=(rect.right() - 21.0),
         rect.top() + 4.0,
-        (3.0, g(b20)),
+        (2.0, g(b20)),
     );
     p.hline(
-        (rect.left() + 14.0)..=(rect.right() - 14.0),
-        rect.bottom() - 4.0,
+        (rect.left() + 21.0)..=(rect.right() - 21.0),
+        rect.bottom() - 3.5,
         (2.0, g(b10)),
     );
     let cell_w = 44.0;
@@ -950,17 +949,17 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
         let selected = app.theme_mode == *mode;
         if selected {
             // 选中浮块：玻璃浮雕（::after——外投影 + .36 底 + 白高光/暗部内缘）
-            let ind = egui::Rect::from_center_size(center, egui::vec2(44.0, 30.0));
+            let ind = egui::Rect::from_center_size(center, egui::vec2(44.0, 28.0));
             css_shadow(p, ind, 14.0, 0.0, 3.0, [0, 0, 0, b8[3]]);
             p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, 92));
             p.rect_stroke(ind, 14.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
             p.hline(
-                (ind.left() + 10.0)..=(ind.right() - 10.0),
+                (ind.left() + 15.0)..=(ind.right() - 15.0),
                 ind.top() + 1.0,
                 (1.0, g(w90)),
             );
             p.hline(
-                (ind.left() + 10.0)..=(ind.right() - 10.0),
+                (ind.left() + 15.0)..=(ind.right() - 15.0),
                 ind.bottom() - 1.5,
                 (1.5, g(b10)),
             );
