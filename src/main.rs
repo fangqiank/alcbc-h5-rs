@@ -5,6 +5,7 @@ mod audio;
 mod calendar;
 mod cli;
 mod data;
+mod imgloader;
 #[cfg(target_os = "macos")] // 分享卡生成只为 macOS 分享面板服务
 mod share;
 mod theme;
@@ -101,6 +102,7 @@ impl App {
         };
         app.start_events();
         app.start_sermons(); // 启动即预取，讲道 tab 秒开
+        app.start_worship(); // 节目单也启动并发拉（详情弹窗秒开）
         app
     }
 
@@ -234,6 +236,8 @@ impl eframe::App for App {
         if !self.fonts_done {
             Self::install_fonts(ui.ctx());
             egui_extras::install_image_loaders(ui.ctx());
+            // 自定义 http(s) loader（后注册先尝试）：磁盘缓存 + 代理回落，接管默认 EhttpLoader
+            ui.ctx().add_bytes_loader(std::sync::Arc::new(imgloader::DiskHttpLoader::default()));
             self.fonts_done = true;
         }
         self.poll();

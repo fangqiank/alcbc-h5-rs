@@ -45,33 +45,95 @@ pub enum FetchMsg {
     Worship(Result<std::collections::HashMap<String, String>, String>),
 }
 
-/// 后台线程拉全量（8s 超时，逐源回落），结果走 mpsc 回 UI。
+/// 磁盘缓存根目录：%LOCALAPPDATA%/alcbc-h5-rs/cache。
+/// SWR 语义：各 spawn_* 先读缓存秒回 UI，再拉新鲜数据覆盖（对齐 H5 Service Worker 体验）。
+pub(crate) fn cache_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::PathBuf::from(base).join("alcbc-h5-rs").join("cache"))
+}
+
+pub(crate) fn read_cache(name: &str) -> Option<String> {
+    let path = cache_dir()?.join(name);
+    std::fs::read_to_string(path).ok().filter(|s| !s.is_empty())
+}
+
+pub(crate) fn write_cache(name: &str, text: &str) {
+    if let Some(dir) = cache_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(name), text);
+    }
+}
+
+/// 后台线程：先发缓存（秒显），再拉全量覆盖（SWR）。
 pub fn spawn_events(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
-        let r = fetch_all();
+        if let Some(text) = read_cache("events.json") {
+            if let Ok(v) = parse(&text) {
+                eprintln!("[cache] events 命中 {} 条（后台刷新中）", v.len());
+                let _ = sender.send(FetchMsg::Events(Ok(v)));
+            }
+        }
+        let r = fetch_all_text().and_then(|t| {
+            write_cache("events.json", &t);
+            eprintln!("[events] fetched ok");
+            parse(&t)
+        });
         if let Err(e) = &r {
             eprintln!("[events] fetch failed: {e}");
-        } else {
-            eprintln!("[events] fetched ok");
         }
         let _ = sender.send(FetchMsg::Events(r));
     });
 }
 
-/// 讲道列表：当年 + 去年，clean=1 干净字段
+/// 讲道列表：先发缓存（秒显），再拉覆盖（SWR）
 pub fn spawn_sermons(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
-        let r = fetch_sermons();
+        if let Some(text) = read_cache("sermons.json") {
+            if let Ok(j) = serde_json::from_str::<serde_json::Value>(&text) {
+                let v = sermons_from_json(&j);
+                eprintln!("[cache] sermons 命中 {} 条（后台刷新中）", v.len());
+                let _ = sender.send(FetchMsg::Sermons(Ok(v)));
+            }
+        }
+        let r = fetch_sermons_text().and_then(|t| {
+            write_cache("sermons.json", &t);
+            eprintln!("[sermons] fetched ok");
+            serde_json::from_str::<serde_json::Value>(&t).map(|j| sermons_from_json(&j)).map_err(|e| format!("bad json: {e}"))
+        });
         match &r {
-            Ok(v) => eprintln!("[sermons] fetched {} items", v.len()),
+            Ok(v) => eprintln!("[sermons] {} items", v.len()),
             Err(e) => eprintln!("[sermons] fetch failed: {e}"),
         }
         let _ = sender.send(FetchMsg::Sermons(r));
     });
 }
 
+fn sermons_from_json(j: &serde_json::Value) -> Vec<Sermon> {
+    let arr: Vec<serde_json::Value> = serde_json::from_value(j.clone()).unwrap_or_default();
+    arr.iter()
+        .map(|p| Sermon {
+            title: str_f(p, "title"),
+            speaker: str_f(p, "speaker"),
+            date: str_f(p, "date"),
+            link: str_f(p, "link"),
+            excerpt: str_f(p, "excerpt"),
+            image: str_f(p, "image"),
+            audio: str_f(p, "audio"),
+        })
+        .filter(|s| !s.title.is_empty())
+        .collect()
+}
+
 /// 讲道同步版（CLI 直接调用；GUI 走 spawn_sermons）
 pub(crate) fn fetch_sermons() -> Result<Vec<Sermon>, String> {
+    fetch_sermons_text().and_then(|t| {
+        serde_json::from_str::<serde_json::Value>(&t)
+            .map(|j| sermons_from_json(&j))
+            .map_err(|e| format!("bad json: {e}"))
+    })
+}
+
+fn fetch_sermons_text() -> Result<String, String> {
     let year = crate::calendar::civil_from_days(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -83,27 +145,25 @@ pub(crate) fn fetch_sermons() -> Result<Vec<Sermon>, String> {
         "https://preach.livemessenger.win/api/posts?per_page=10&clean=1&category=preaching{year},preaching{}",
         year - 1
     );
-    fetch_json(&url).map(|j| {
-        let arr: Vec<serde_json::Value> = serde_json::from_value(j).unwrap_or_default();
-        arr.iter()
-            .map(|p| Sermon {
-                title: str_f(p, "title"),
-                speaker: str_f(p, "speaker"),
-                date: str_f(p, "date"),
-                link: str_f(p, "link"),
-                excerpt: str_f(p, "excerpt"),
-                image: str_f(p, "image"),
-                audio: str_f(p, "audio"),
-            })
-            .filter(|s| !s.title.is_empty())
-            .collect::<Vec<Sermon>>()
-    })
+    http_get(&url, 20, 10 << 20).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// 主日节目单：官网端点（1h 缓存），map = { 卡尔加里日期: 节目单文本 }
+/// 主日节目单：官网端点（1h 缓存），map = { 卡尔加里日期: 节目单文本 }；SWR 先缓存后刷新
 pub fn spawn_worship(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
-        let _ = sender.send(FetchMsg::Worship(fetch_worship()));
+        if let Some(text) = read_cache("worship.json") {
+            if let Ok(m) = serde_json::from_str::<std::collections::HashMap<String, String>>(&text) {
+                eprintln!("[cache] worship 命中 {} 条（后台刷新中）", m.len());
+                let _ = sender.send(FetchMsg::Worship(Ok(m)));
+            }
+        }
+        let r = fetch_worship().inspect(|m| {
+            if let Ok(t) = serde_json::to_string(m) {
+                write_cache("worship.json", &t);
+                eprintln!("[worship] fetched {} 条", m.len());
+            }
+        });
+        let _ = sender.send(FetchMsg::Worship(r));
     });
 }
 
@@ -167,18 +227,20 @@ pub(crate) fn fetch_worship() -> Result<std::collections::HashMap<String, String
     })
 }
 
-pub(crate) fn fetch_all() -> Result<Vec<Event>, String> {
+/// 全量拉取原始 JSON（逐源回落），成功文本供缓存
+pub(crate) fn fetch_all_text() -> Result<String, String> {
     let mut last_err = String::from("no source");
     for url in APIS {
         match http_get(url, 20, 5 << 20) {
-            Ok(bytes) => match parse(&String::from_utf8_lossy(&bytes)) {
-                Ok(v) => return Ok(v),
-                Err(e) => last_err = format!("{url}: {e}"),
-            },
+            Ok(bytes) => return Ok(String::from_utf8_lossy(&bytes).into_owned()),
             Err(e) => last_err = format!("{url}: {e}"),
         }
     }
     Err(last_err)
+}
+
+pub(crate) fn fetch_all() -> Result<Vec<Event>, String> {
+    fetch_all_text().and_then(|t| parse(&t))
 }
 
 /// H5 parseJSON 的 Rust 版：坏数据逐场跳过，绝不让单条坏记录拖垮整月。
