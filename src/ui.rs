@@ -249,16 +249,36 @@ fn draw_play_icon(p: &egui::Painter, center: egui::Pos2, playing: bool, color: C
 
 // ── 底部 dock ───────────────────────────────────────────────
 
+/// 近似 CSS box-shadow：向 (dx,dy) 偏移的多层半透明扩张圆角矩形（egui 无原生阴影）
+fn css_shadow(p: &egui::Painter, rect: egui::Rect, radius: f32, dx: f32, dy: f32, rgba: [u8; 4]) {
+    let layers = 4;
+    for i in 1..=layers {
+        let t = i as f32 / layers as f32;
+        let grow = 3.0 * t;
+        let off = egui::vec2(dx * t, dy * t);
+        let a = (rgba[3] as f32 * (1.0 - 0.75 * t)) as u8;
+        let col = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], a);
+        p.rect_filled(rect.translate(off).expand(grow), radius + grow, col);
+    }
+}
+
 fn dock(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
     ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
         ui.add_space(2.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 46.0), Sense::hover());
         let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(240.0, 44.0));
-        ui.painter()
-            .rect_filled(pill, 22.0, c.surface.gamma_multiply(1.0));
-        ui.painter()
-            .rect_stroke(pill, 22.0, Stroke::new(0.8, c.outline), egui::StrokeKind::Inside);
+        let p = ui.painter();
+        // H5 .viewsel 新拟态双影：右上深影 + 左上亮影（明暗两套值照抄 CSS 变量）
+        let (nd_dark, nd_light): ([u8; 4], [u8; 4]) = if c.dark {
+            ([0, 0, 0, 128], [255, 255, 255, 13]) // rgba(0,0,0,.5) / rgba(255,255,255,.05)
+        } else {
+            ([148, 160, 181, 92], [255, 255, 255, 102]) // rgba(148,160,181,.36) / rgba(255,255,255,.4)
+        };
+        css_shadow(p, pill, 22.0, 5.0, 5.0, nd_dark);
+        css_shadow(p, pill, 22.0, -5.0, -5.0, nd_light);
+        p.rect_filled(pill, 22.0, c.surface);
+        p.rect_stroke(pill, 22.0, Stroke::new(1.0, c.card_line), egui::StrokeKind::Inside);
 
         let tabs = [
             (View::Cal, Icon::Cal, "日历"),
@@ -267,13 +287,21 @@ fn dock(app: &mut App, ui: &mut egui::Ui) {
             (View::About, Icon::Info, "关于"),
         ];
         let w = pill.width() / 4.0;
-        for (i, (v, icon, tip)) in tabs.iter().enumerate() {
+        for (i, (v, icon, _tip)) in tabs.iter().enumerate() {
             let center = egui::pos2(pill.left() + w * (i as f32 + 0.5), pill.center().y);
             let cell = egui::Rect::from_center_size(center, egui::vec2(w - 6.0, 36.0));
             let selected = app.view == *v;
             if selected {
-                ui.painter()
-                    .rect_filled(cell, 18.0, c.accent.gamma_multiply(0.28));
+                // H5 .vind：滑动浮块自身也有双影（浮出 dock 一层）+ accent-soft 底 + 顶部内高光
+                css_shadow(p, cell, 18.0, 6.0, 6.0, nd_dark);
+                css_shadow(p, cell, 18.0, -6.0, -6.0, nd_light);
+                p.rect_filled(cell, 18.0, c.accent_soft);
+                let gloss_a = if c.dark { 36 } else { 117 }; // --vind-gloss .14 / .46
+                p.hline(
+                    (cell.left() + 12.0)..=(cell.right() - 12.0),
+                    cell.top() + 1.5,
+                    (1.5, Color32::from_rgba_unmultiplied(255, 255, 255, gloss_a)),
+                );
             }
             let resp = ui.interact(cell, egui::Id::new(("dock", i)), Sense::click());
             if resp.clicked() {
@@ -288,11 +316,6 @@ fn dock(app: &mut App, ui: &mut egui::Ui) {
             }
             draw_icon(ui, cell.center(), *icon, if selected { c.accent } else { c.dim });
         }
-        // 语音搜索说明（H5 的 mic 位在原生端无 Speech API）
-        if app.view == View::Preach {
-            // 讲道视图 mic 高亮由上面 selected 逻辑处理
-        }
-        let _ = tip_unused();
     });
 }
 
@@ -361,8 +384,6 @@ fn draw_icon(ui: &egui::Ui, center: egui::Pos2, icon: Icon, color: Color32) {
         }
     }
 }
-
-fn tip_unused() {}
 
 // ── 日历视图（基准截图 1）─────────────────────────────────
 
