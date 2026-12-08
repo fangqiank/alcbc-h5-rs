@@ -1656,7 +1656,8 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 if let Some(u) = url {
                     p.text(vp, Align2::LEFT_TOP, vt.clone(), FontId::proportional(13.0), col(c.text));
                     let g = p.layout_no_wrap(vt, FontId::proportional(13.0), col(c.text));
-                    p.hline(vp.x..=vp.x + g.size().x, vp.y + 10.0, (1.0, col(c.text)));
+                    // 下划线贴文字底部（13px 字高≈17px，画在 +10 会横穿文字）
+                    p.hline(vp.x..=vp.x + g.size().x, vp.y + g.size().y + 2.0, (1.0, col(c.text)));
                     let l = ui
                         .interact(cr, egui::Id::new(("chip", i)), Sense::click());
                     if l.clicked() {
