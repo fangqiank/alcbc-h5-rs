@@ -979,19 +979,19 @@ fn section_head(ui: &mut egui::Ui, c: &crate::theme::Colors, zh: &str, en: &str)
     });
 }
 
-/// 标签 ⋯⋯ 点线 ⋯⋯ 值（值 accent 加粗，对齐 H5 ab-times 行）
+/// 标签 ⋯⋯ 点线 ⋯⋯ 值（值 accent 加粗，对齐 H5 ab-times 行：
+/// .ab-t i{border-bottom:1px dotted var(--card-line);transform:translateY(-3px)}——
+/// 细密小点（1px dotted 周期≈2px）、card_line 色、贴基线（行中心下方 ≈1.5px）、两侧 gap 8px）
 fn dotted_row(ui: &mut egui::Ui, c: &crate::theme::Colors, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        let lw = 72.0;
-        let vw = 150.0;
         ui.label(RichText::new(label).size(13.5).color(c.text));
-        let x0 = ui.cursor().left() + 6.0;
-        let x1 = ui.available_width() - vw + ui.cursor().left();
-        let y = ui.cursor().center().y;
+        let x0 = ui.cursor().left() + 8.0;
+        let x1 = ui.available_width() - 150.0 + ui.cursor().left() - 8.0;
+        let y = ui.cursor().center().y + 1.5;
         let mut x = x0;
-        while x < x1 - 6.0 {
-            ui.painter().circle_filled(egui::pos2(x, y), 0.8, c.dim);
-            x += 6.0;
+        while x < x1 {
+            ui.painter().circle_filled(egui::pos2(x, y), 0.6, c.card_line);
+            x += 3.0;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(RichText::new(value).strong().size(13.5).color(c.accent));
