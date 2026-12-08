@@ -985,8 +985,15 @@ fn section_head(ui: &mut egui::Ui, c: &crate::theme::Colors, zh: &str, en: &str)
 fn dotted_row(ui: &mut egui::Ui, c: &crate::theme::Colors, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).size(13.5).color(c.text));
+        // H5 .ab-t i 是 flex:1：点线填满标签与值之间的全部剩余空间（值按实测宽右贴）
+        let right = ui.cursor().left() + ui.available_width();
+        let vw = ui
+            .painter()
+            .layout_no_wrap(value.to_owned(), FontId::proportional(13.5), Color32::WHITE)
+            .size()
+            .x;
         let x0 = ui.cursor().left() + 8.0;
-        let x1 = ui.available_width() - 150.0 + ui.cursor().left() - 8.0;
+        let x1 = right - vw - 8.0;
         let y = ui.cursor().center().y + 1.5;
         let mut x = x0;
         while x < x1 {
