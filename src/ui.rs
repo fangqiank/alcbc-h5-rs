@@ -327,60 +327,62 @@ enum Icon {
     Info,
 }
 
+/// dock 图标：逐笔复刻 H5 index.html 的四个 24-viewBox SVG（20px 绘制，stroke 2→1.7）
 fn draw_icon(ui: &egui::Ui, center: egui::Pos2, icon: Icon, color: Color32) {
     let p = ui.painter();
-    let f = |s: f32| FontId::proportional(s);
+    let s = 20.0 / 24.0;
+    let m = |vx: f32, vy: f32| egui::pos2(center.x + (vx - 12.0) * s, center.y + (vy - 12.0) * s);
+    let st = Stroke::new(1.7, color);
     match icon {
         Icon::Cal => {
-            let r = egui::Rect::from_center_size(center, egui::vec2(18.0, 16.0));
+            // <rect x="3" y="5" width="18" height="16" rx="3"/>
             p.rect_stroke(
-                r,
-                4.0,
-                Stroke::new(1.6, color),
+                egui::Rect::from_min_size(m(3.0, 5.0), egui::vec2(18.0 * s, 16.0 * s)),
+                2.5,
+                st,
                 egui::StrokeKind::Inside,
             );
-            p.line_segment(
-                [egui::pos2(r.left() + 3.0, r.top() + 5.0), egui::pos2(r.right() - 3.0, r.top() + 5.0)],
-                Stroke::new(1.2, color),
-            );
-            p.line_segment(
-                [egui::pos2(r.center().x, r.top()), egui::pos2(r.center().x, r.top() + 4.0)],
-                Stroke::new(1.6, color),
-            );
+            p.line_segment([m(3.0, 10.0), m(21.0, 10.0)], st); // M3 10h18
+            p.line_segment([m(8.0, 3.0), m(8.0, 7.0)], st); // M8 3v4
+            p.line_segment([m(16.0, 3.0), m(16.0, 7.0)], st); // M16 3v4
         }
         Icon::List => {
+            // 三个圆点 + 三条右横线
             for i in 0..3 {
-                let y = center.y - 6.0 + i as f32 * 6.0;
-                p.line_segment(
-                    [egui::pos2(center.x - 8.0, y), egui::pos2(center.x + 8.0, y)],
-                    Stroke::new(1.8, color),
-                );
+                let y = 6.0 + i as f32 * 6.0;
+                p.circle_filled(m(4.5, y), 1.3, color); // circle r1.6
+                p.line_segment([m(9.5, y), m(19.5, y)], st); // M9.5 yh10
             }
         }
         Icon::Mic => {
-            let capsule = egui::Rect::from_center_size(
-                egui::pos2(center.x, center.y - 4.0),
-                egui::vec2(9.0, 14.0),
+            // <rect x="9" y="3" width="6" height="11" rx="3"/> 麦克风头
+            p.rect_stroke(
+                egui::Rect::from_min_size(m(9.0, 3.0), egui::vec2(6.0 * s, 11.0 * s)),
+                2.5,
+                st,
+                egui::StrokeKind::Inside,
             );
-            p.rect_stroke(capsule, 4.5, Stroke::new(1.6, color), egui::StrokeKind::Inside);
-            p.line_segment(
-                [
-                    egui::pos2(center.x, center.y + 4.0),
-                    egui::pos2(center.x, center.y + 9.0),
-                ],
-                Stroke::new(1.6, color),
-            );
-            p.line_segment(
-                [
-                    egui::pos2(center.x - 5.0, center.y + 9.0),
-                    egui::pos2(center.x + 5.0, center.y + 9.0),
-                ],
-                Stroke::new(1.6, color),
-            );
+            // 弧形支架 M5 11 a7 7 0 0 0 14 0（圆心 (12,11) r7 的下半圆）
+            let c0 = m(12.0, 11.0);
+            let r = 7.0 * s;
+            let n = 14;
+            for k in 0..n {
+                let a0 = std::f32::consts::PI * k as f32 / n as f32;
+                let a1 = std::f32::consts::PI * (k + 1) as f32 / n as f32;
+                p.line_segment(
+                    [
+                        c0 + egui::vec2(r * a0.cos(), r * a0.sin()),
+                        c0 + egui::vec2(r * a1.cos(), r * a1.sin()),
+                    ],
+                    st,
+                );
+            }
+            p.line_segment([m(12.0, 18.0), m(12.0, 21.0)], st); // M12 18v3
         }
         Icon::Info => {
-            p.circle_stroke(center, 9.0, Stroke::new(1.6, color));
-            p.text(center + egui::vec2(0.0, 0.5), Align2::CENTER_CENTER, "i", f(11.0), color);
+            p.circle_stroke(center, 9.0 * s, st); // circle r9
+            p.line_segment([m(12.0, 11.0), m(12.0, 17.0)], st); // M12 11v6
+            p.circle_filled(m(12.0, 7.5), 0.8, color); // M12 7.5h.01（i 的点）
         }
     }
 }
@@ -887,10 +889,59 @@ fn theme_label(mode: ThemeMode) -> &'static str {
 /// 三档玻璃胶囊：电脑（跟随系统）/ 太阳（明亮）/ 月亮（暗）
 fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(148.0, 40.0), Sense::hover());
-    ui.painter().rect_filled(rect, 20.0, c.panel);
-    ui.painter()
-        .rect_stroke(rect, 20.0, Stroke::new(0.8, c.outline), egui::StrokeKind::Inside);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(150.0, 40.0), Sense::hover());
+    let p = ui.painter();
+    // 玻璃变量照抄 .switcher --w*/--b*（明：白高光×1/暗部×1；暗：高光×0.3/暗部×2）
+    let (w90, w80, w10, b20, b10, b8): ([u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]) =
+        if c.dark {
+            (
+                [255, 255, 255, 69],
+                [255, 255, 255, 61],
+                [255, 255, 255, 8],
+                [0, 0, 0, 102],
+                [0, 0, 0, 51],
+                [0, 0, 0, 41],
+            )
+        } else {
+            (
+                [255, 255, 255, 230],
+                [255, 255, 255, 204],
+                [255, 255, 255, 26],
+                [0, 0, 0, 51],
+                [0, 0, 0, 26],
+                [0, 0, 0, 20],
+            )
+        };
+    let g = |v: [u8; 4]| Color32::from_rgba_unmultiplied(v[0], v[1], v[2], v[3]);
+    // 外投影（0 1px 5 b10 / 0 6px 16 b8）
+    css_shadow(p, rect, 20.0, 0.0, 1.0, [0, 0, 0, b10[3]]);
+    css_shadow(p, rect, 20.0, 0.0, 6.0, [0, 0, 0, b8[3]]);
+    // 玻璃底 rgba(187,187,188,.12)
+    p.rect_filled(rect, 20.0, Color32::from_rgba_unmultiplied(187, 187, 188, 31));
+    // inset 堆叠：白细描边 + 顶左高光沿（w90）+ 右下白反光（w80）+ 暗部反射（b20/b10）
+    p.rect_stroke(rect, 20.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
+    p.hline(
+        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        rect.top() + 1.5,
+        (1.5, g(w90)),
+    );
+    p.vline(rect.left() + 1.5, (rect.top() + 14.0)..=(rect.bottom() - 14.0), (1.5, g(w90)));
+    p.hline(
+        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        rect.bottom() - 1.5,
+        (1.5, g(w80)),
+    );
+    p.vline(rect.right() - 1.5, (rect.top() + 14.0)..=(rect.bottom() - 14.0), (2.0, g(b20)));
+    p.hline(
+        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        rect.top() + 4.0,
+        (3.0, g(b20)),
+    );
+    p.hline(
+        (rect.left() + 14.0)..=(rect.right() - 14.0),
+        rect.bottom() - 4.0,
+        (2.0, g(b10)),
+    );
     let cell_w = 44.0;
     let modes = [ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark];
     for (i, mode) in modes.iter().enumerate() {
@@ -898,14 +949,27 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
         let cell = egui::Rect::from_center_size(center, egui::vec2(40.0, 30.0));
         let selected = app.theme_mode == *mode;
         if selected {
-            ui.painter()
-                .rect_stroke(cell, 15.0, Stroke::new(1.2, c.accent), egui::StrokeKind::Inside);
+            // 选中浮块：玻璃浮雕（::after——外投影 + .36 底 + 白高光/暗部内缘）
+            let ind = egui::Rect::from_center_size(center, egui::vec2(44.0, 30.0));
+            css_shadow(p, ind, 14.0, 0.0, 3.0, [0, 0, 0, b8[3]]);
+            p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, 92));
+            p.rect_stroke(ind, 14.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
+            p.hline(
+                (ind.left() + 10.0)..=(ind.right() - 10.0),
+                ind.top() + 1.0,
+                (1.0, g(w90)),
+            );
+            p.hline(
+                (ind.left() + 10.0)..=(ind.right() - 10.0),
+                ind.bottom() - 1.5,
+                (1.5, g(b10)),
+            );
         }
         let resp = ui.interact(cell, egui::Id::new(("theme", i)), Sense::click());
         if resp.clicked() {
             app.theme_mode = *mode;
         }
-        let col = if selected { c.accent } else { c.secondary };
+        let col = if selected { c.accent } else { c.text };
         let p = ui.painter();
         match i {
             0 => {
