@@ -1,0 +1,32 @@
+[package]
+name = "alcbc-h5-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "丰盛教会动态 桌面版（egui + fastframe，对齐 alcbc-tauri 功能与界面）"
+authors = ["ALCBC"]
+
+[dependencies]
+eframe = "0.38"
+egui = "0.38"
+egui_extras = { version = "0.38", features = ["image", "http", "file"] }
+fastframe-theme = { git = "https://github.com/crmne/fastframe" }
+fastframe-audio = { git = "https://github.com/crmne/fastframe" }
+ureq = "3"
+symphonia = { version = "0.5", features = ["mp3"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+# macOS 系统分享面板（对齐 alcbc-tauri share_image）+ 分享卡 PNG 光栅化
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSSharingService", "NSView", "NSGraphics"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSArray", "NSGeometry"] }
+raw-window-handle = "0.6"
+fontdue = "0.9"
+
+[profile.dev]
+debug = 1

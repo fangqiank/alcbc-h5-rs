@@ -1,0 +1,333 @@
+//! 数据层：EventOn REST 全量拉取（CF Worker 优先、官网直连回落）+ 宽松解析。
+//! 与 H5 parseJSON 同口径：repeats 是权威场次序列，活动级/场次级取消两级。
+
+use std::sync::mpsc::Sender;
+
+use egui::Color32;
+
+const APIS: [&str; 2] = [
+    "https://api.livemessenger.win/api/events",
+    "https://www.abundantlifecbc.org/wp-json/eventon/events",
+];
+
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub id: String,
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    pub subtitle: String,
+    pub color: Color32,
+    pub location: String,
+    pub organizer: String,
+    pub mode: String, // "" / 线上 / 线下 / 线下/线上
+    pub cancelled: bool,
+    pub hide_endtime: bool,
+    pub image: String,
+}
+
+/// 讲道卡（preach.livemessenger.win clean=1 API 直接给干净字段）
+#[derive(Clone, Debug)]
+pub struct Sermon {
+    pub title: String,
+    pub speaker: String,
+    pub date: String,
+    pub link: String,
+    pub excerpt: String,
+    pub image: String,
+    pub audio: String,
+}
+
+#[derive(Debug)]
+pub enum FetchMsg {
+    Events(Result<Vec<Event>, String>),
+    Sermons(Result<Vec<Sermon>, String>),
+    Worship(Result<std::collections::HashMap<String, String>, String>),
+}
+
+/// 后台线程拉全量（8s 超时，逐源回落），结果走 mpsc 回 UI。
+pub fn spawn_events(sender: Sender<FetchMsg>) {
+    std::thread::spawn(move || {
+        let r = fetch_all();
+        if let Err(e) = &r {
+            eprintln!("[events] fetch failed: {e}");
+        } else {
+            eprintln!("[events] fetched ok");
+        }
+        let _ = sender.send(FetchMsg::Events(r));
+    });
+}
+
+/// 讲道列表：当年 + 去年，clean=1 干净字段
+pub fn spawn_sermons(sender: Sender<FetchMsg>) {
+    std::thread::spawn(move || {
+        let year = crate::calendar::civil_from_days(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64)
+                / 86_400,
+        )
+        .0;
+        let url = format!(
+            "https://preach.livemessenger.win/api/posts?per_page=10&clean=1&category=preaching{year},preaching{}",
+            year - 1
+        );
+        let r = fetch_json(&url).map(|j| {
+            let arr: Vec<serde_json::Value> = serde_json::from_value(j).unwrap_or_default();
+            arr.iter()
+                .map(|p| Sermon {
+                    title: str_f(p, "title"),
+                    speaker: str_f(p, "speaker"),
+                    date: str_f(p, "date"),
+                    link: str_f(p, "link"),
+                    excerpt: str_f(p, "excerpt"),
+                    image: str_f(p, "image"),
+                    audio: str_f(p, "audio"),
+                })
+                .filter(|s| !s.title.is_empty())
+                .collect::<Vec<Sermon>>()
+        });
+        match &r {
+            Ok(v) => eprintln!("[sermons] fetched {} items", v.len()),
+            Err(e) => eprintln!("[sermons] fetch failed: {e}"),
+        }
+        let _ = sender.send(FetchMsg::Sermons(r));
+    });
+}
+
+/// 主日节目单：官网端点（1h 缓存），map = { 卡尔加里日期: 节目单文本 }
+pub fn spawn_worship(sender: Sender<FetchMsg>) {
+    std::thread::spawn(move || {
+        let url = "https://www.abundantlifecbc.org/wp-json/eventon/worship";
+        let _ = sender.send(FetchMsg::Worship(fetch_json(url).map(|j| {
+            let mut map = std::collections::HashMap::new();
+            if let Some(m) = j.get("map").and_then(serde_json::Value::as_object) {
+                for (k, v) in m {
+                    if let Some(s) = v.as_str() {
+                        map.insert(k.clone(), s.to_owned());
+                    }
+                }
+            }
+            map
+        })));
+    });
+}
+
+/// 统一 HTTP GET：直连失败时回落本地代理（开发机 Clash 惯例端口；未监听则秒失败，
+/// 返回直连原错误，发布机上等价于纯直连）。
+pub(crate) fn http_get(url: &str, timeout_secs: u64, cap: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut last = String::new();
+    let proxies: [Option<&str>; 2] = [None, Some("http://127.0.0.1:7897")];
+    for px in proxies {
+        let mut cb = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)));
+        if let Some(p) = px {
+            match ureq::Proxy::new(p) {
+                Ok(proxy) => cb = cb.proxy(Some(proxy)),
+                Err(_) => continue,
+            }
+        }
+        let agent = cb.build().new_agent();
+        match agent.get(url).call() {
+            Ok(mut res) => {
+                let mut body = res.into_body();
+                let mut v = Vec::new();
+                match body.into_reader().take(cap as u64).read_to_end(&mut v) {
+                    Ok(_) => return Ok(v),
+                    Err(e) => last = format!("read: {e}"),
+                }
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(last)
+}
+
+fn fetch_json(url: &str) -> Result<serde_json::Value, String> {
+    let bytes = http_get(url, 20, 10 << 20)?;
+    let text = String::from_utf8_lossy(&bytes);
+    serde_json::from_str(&text).map_err(|e| format!("bad json: {e}"))
+}
+
+fn str_f(v: &serde_json::Value, key: &str) -> String {
+    v.get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+fn fetch_all() -> Result<Vec<Event>, String> {
+    let mut last_err = String::from("no source");
+    for url in APIS {
+        match http_get(url, 20, 5 << 20) {
+            Ok(bytes) => match parse(&String::from_utf8_lossy(&bytes)) {
+                Ok(v) => return Ok(v),
+                Err(e) => last_err = format!("{url}: {e}"),
+            },
+            Err(e) => last_err = format!("{url}: {e}"),
+        }
+    }
+    Err(last_err)
+}
+
+/// H5 parseJSON 的 Rust 版：坏数据逐场跳过，绝不让单条坏记录拖垮整月。
+#[must_use]
+pub fn parse(text: &str) -> Result<Vec<Event>, String> {
+    let j: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("bad json: {e}"))?;
+    let evs = j
+        .get("events")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "missing events object".to_string())?;
+    let mut out = Vec::new();
+    for (id, e) in evs {
+        let Some(start0) = num_i64(e.get("start")) else {
+            continue; // 'No Events' 占位
+        };
+        let end0 = num_i64(e.get("end")).unwrap_or(start0);
+
+        // 权威场次：repeats 优先，缺省退化成 [start,end]
+        let occurrences: Vec<(i64, i64)> =
+            match e.get("repeats").and_then(serde_json::Value::as_array) {
+                Some(arr) if !arr.is_empty() => arr
+                    .iter()
+                    .filter_map(|o| {
+                        let s = num_i64(o.get(0))?;
+                        let t = num_i64(o.get(1))?;
+                        (s > 0 && t >= s).then_some((s, t))
+                    })
+                    .collect(),
+                _ => {
+                    if start0 > 0 && end0 >= start0 {
+                        vec![(start0, end0)]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+        if occurrences.is_empty() {
+            continue;
+        }
+
+        let subs: Vec<&str> = e
+            .get("repeat_subtitles")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default();
+        let fallback_sub = e
+            .get("subtitle")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+
+        // 取消两级：event_status（整系列）+ ri_status[场次下标]
+        let status = e
+            .get("event_status")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let cx_all = status == "cancelled" || status == "canceled";
+
+        let color = e
+            .get("color")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|s| fastframe_theme::parse_color(&format!("#{s}"))) // EventOn 给裸 hex，parse_color 要求带 #
+            .unwrap_or_else(|| Color32::from_rgb(0xB5, 0x65, 0x1D)); // H5 safeColor 兜底
+        let mode = match e
+            .get("_attendance_mode")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("online") => "线上",
+            Some("mixed") => "线下/线上",
+            Some("offline") => "线下",
+            _ => "",
+        };
+        let location = ["location_address", "location_name"]
+            .iter()
+            .find_map(|k| e.get(*k).and_then(serde_json::Value::as_str))
+            .unwrap_or_default()
+            .to_owned();
+        let hide_endtime = e.get("evo_hide_endtime").and_then(serde_json::Value::as_str)
+            == Some("yes");
+
+        for (i, (s, t)) in occurrences.iter().enumerate() {
+            let subtitle = subs
+                .get(i)
+                .copied()
+                .filter(|v| !v.is_empty())
+                .unwrap_or(fallback_sub);
+            let ri_cancelled = e
+                .get("ri_status")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|m| {
+                    m.get(&i.to_string())
+                        .and_then(|v| v.get("status"))
+                        .and_then(serde_json::Value::as_str)
+                })
+                == Some("cancelled");
+            out.push(Event {
+                id: format!("{id}_{i}"),
+                start: *s,
+                end: *t,
+                title: e
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                subtitle: subtitle.trim().to_owned(),
+                color,
+                location: location.clone(),
+                organizer: e
+                    .get("organizer_name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                mode: mode.to_owned(),
+                cancelled: cx_all || ri_cancelled,
+                hide_endtime,
+                image: e
+                    .get("image_url")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
+    }
+    out.sort_by_key(|e| e.start);
+    Ok(out)
+}
+
+fn num_i64(v: Option<&serde_json::Value>) -> Option<i64> {
+    match v? {
+        serde_json::Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_real_api_dump() {
+        let path = "E:/site/tmp-transcribe/ev.json";
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return; // 无本地 dump 时跳过
+        };
+        let events = parse(&text).expect("parse");
+        assert!(!events.is_empty(), "parse yielded none!");
+        let dec = events
+            .iter()
+            .filter(|e| calendar_key(e).starts_with("2026-12"))
+            .count();
+        assert!(dec >= 15, "december events = {dec}");
+    }
+
+    fn calendar_key(e: &Event) -> String {
+        crate::calendar::key_of(e.start)
+    }
+}

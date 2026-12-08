@@ -1,0 +1,34 @@
+name: macOS build
+
+# 对齐 alcbc-tauri：私有仓库 macOS runner 配额有限，仅手动或打 tag 构建
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build universal binary (Intel + Apple Silicon)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create \
+            target/aarch64-apple-darwin/release/alcbc-h5-rs \
+            target/x86_64-apple-darwin/release/alcbc-h5-rs \
+            -output alcbc-h5-rs
+      - name: Package dmg
+        run: |
+          mkdir -p "丰盛教会动态"
+          cp alcbc-h5-rs "丰盛教会动态/"
+          hdiutil create -volname "丰盛教会动态" -srcfolder "丰盛教会动态" \
+            -ov -format UDZO "丰盛教会动态.dmg"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: macos-dmg
+          path: 丰盛教会动态.dmg

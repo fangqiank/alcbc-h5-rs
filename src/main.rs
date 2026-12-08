@@ -1,0 +1,317 @@
+//! ALCBC 教会动态 · 桌面对照原型（egui + fastframe-theme）
+//! 数据：EventOn REST 全量 → 客户端按月过滤（与 H5 同口径，固定卡尔加里 UTC-6）
+
+mod audio;
+mod calendar;
+mod data;
+#[cfg(target_os = "macos")] // 分享卡生成只为 macOS 分享面板服务
+mod share;
+mod theme;
+mod ui;
+
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+
+use data::FetchMsg;
+
+pub const WN: [&str; 7] = ["日", "一", "二", "三", "四", "五", "六"];
+
+/// 底部 dock 四视图（对齐 H5：日历/列表/讲道/关于；语音搜索为网页端专属）
+#[derive(Clone, Copy, PartialEq)]
+pub enum View {
+    Cal,
+    List,
+    Preach,
+    About,
+}
+
+/// 主题三档（对齐 H5 关于页开关：跟随系统/明亮/暗）
+#[derive(Clone, Copy, PartialEq)]
+pub enum ThemeMode {
+    Auto,
+    Light,
+    Dark,
+}
+
+pub struct App {
+    tx: Sender<FetchMsg>,
+    rx: Receiver<FetchMsg>,
+    pub view: View,
+    pub theme_mode: ThemeMode,
+    pub events: Option<std::sync::Arc<Vec<data::Event>>>,
+    pub error: Option<String>,
+    pub sermons: Option<std::sync::Arc<Vec<data::Sermon>>>,
+    pub sermons_error: Option<String>,
+    pub sermons_started: bool,
+    pub worship: Option<std::collections::HashMap<String, String>>,
+    pub detail: Option<data::Event>,
+    pub audio: audio::AudioHandle,
+    pub y: i64,
+    pub m: u32,
+    pub sel: Option<String>,
+    pub colors: theme::Colors,
+    fonts_done: bool,
+}
+
+impl App {
+    fn new() -> Self {
+        let today = calendar::key_of(Self::now_ts_static());
+        let (y, m) = (
+            today[0..4].parse().unwrap_or(2026),
+            today[5..7].parse().unwrap_or(1),
+        );
+        let (tx, rx) = mpsc::channel();
+        let mut app = Self {
+            tx: tx.clone(),
+            rx,
+            view: View::Cal,
+            theme_mode: ThemeMode::Auto,
+            events: None,
+            error: None,
+            sermons: None,
+            sermons_error: None,
+            sermons_started: false,
+            worship: None,
+            detail: None,
+            audio: audio::spawn(),
+            y,
+            m,
+            sel: Some(today),
+            colors: theme::DARK,
+            fonts_done: false,
+        };
+        app.start_events();
+        app.start_sermons(); // 启动即预取，讲道 tab 秒开
+        app
+    }
+
+    pub fn start_events(&mut self) {
+        data::spawn_events(self.tx.clone());
+    }
+
+    pub fn start_sermons(&mut self) {
+        if self.sermons_started {
+            return;
+        }
+        self.sermons_started = true;
+        data::spawn_sermons(self.tx.clone());
+    }
+
+    pub fn start_worship(&mut self) {
+        if self.worship.is_some() {
+            return;
+        }
+        data::spawn_worship(self.tx.clone());
+    }
+
+    /// UI 层要「现在」：启动时定格即可（原型不做分钟级刷新）
+    pub fn now_ts(&self) -> i64 {
+        Self::now_ts_static()
+    }
+
+    fn now_ts_static() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    }
+
+    /// H5 pickSelected 语义：今天在本月选今天，否则选本月第一个有活动的日子
+    pub fn resel(&mut self) {
+        let today = calendar::key_of(self.now_ts());
+        if calendar::month_prefix(self.y, self.m) == today[..7] {
+            self.sel = Some(today);
+            return;
+        }
+        let pre = calendar::month_prefix(self.y, self.m);
+        self.sel = self.events.as_ref().and_then(|v| {
+            v.iter()
+                .map(|e| calendar::key_of(e.start))
+                .find(|k| k.starts_with(&pre))
+        });
+    }
+
+    fn poll(&mut self) {
+        loop {
+            match self.rx.try_recv() {
+                Ok(FetchMsg::Events(Ok(v))) => {
+                    self.events = Some(std::sync::Arc::new(v));
+                    self.error = None;
+                    self.resel();
+                }
+                Ok(FetchMsg::Events(Err(e))) => self.error = Some(e),
+                Ok(FetchMsg::Sermons(Ok(v))) => {
+                    self.sermons = Some(std::sync::Arc::new(v));
+                    self.sermons_error = None;
+                }
+                Ok(FetchMsg::Sermons(Err(e))) => self.sermons_error = Some(e),
+                Ok(FetchMsg::Worship(Ok(m))) => self.worship = Some(m),
+                Ok(FetchMsg::Worship(Err(_))) => {} // 节目单取不到就不显示，不影响其他
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
+    /// 中文字体：egui 默认字体无 CJK 字形，按候选顺序加载本机字体
+    fn install_fonts(ctx: &egui::Context) {
+        // 单字体 TTF 优先（TTC 集合 ab_glyph 解析不稳，会 panic；仅作末位兜底）
+        const CANDIDATES: [&str; 5] = [
+            r"C:\Windows\Fonts\simhei.ttf",
+            r"C:\Windows\Fonts\Deng.ttf",
+            r"C:\Windows\Fonts\msyh.ttc",
+            r"C:\Windows\Fonts\simsun.ttc",
+            r"C:\Windows\Fonts\msyhbd.ttc",
+        ];
+        for path in CANDIDATES {
+            if let Ok(bytes) = std::fs::read(path) {
+                let mut fonts = egui::FontDefinitions::default();
+                fonts.font_data.insert(
+                    "cjk".to_owned(),
+                    std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                    fam.push("cjk".to_owned());
+                }
+                if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    fam.push("cjk".to_owned());
+                }
+                ctx.set_fonts(fonts);
+                return;
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        capture_ns_view(frame);
+        if !self.fonts_done {
+            Self::install_fonts(ui.ctx());
+            egui_extras::install_image_loaders(ui.ctx());
+            self.fonts_done = true;
+        }
+        self.poll();
+        // 主题三档：跟随系统（两套 visuals 各归各位）/ 明亮 / 暗。
+        // FollowSystem 时 egui 自动按系统选槽位，两个槽位都套好调色板即可。
+        match self.theme_mode {
+            ThemeMode::Auto => {
+                ui.ctx().set_theme(egui::ThemePreference::System);
+                theme::LIGHT.apply_of(ui.ctx(), egui::Theme::Light);
+                theme::DARK.apply_of(ui.ctx(), egui::Theme::Dark);
+                self.colors = theme::Colors::of_theme(ui.ctx().theme() == egui::Theme::Dark);
+            }
+            ThemeMode::Light => {
+                ui.ctx().set_theme(egui::Theme::Light);
+                theme::LIGHT.apply_of(ui.ctx(), egui::Theme::Light);
+                self.colors = theme::LIGHT;
+            }
+            ThemeMode::Dark => {
+                ui.ctx().set_theme(egui::Theme::Dark);
+                theme::DARK.apply_of(ui.ctx(), egui::Theme::Dark);
+                self.colors = theme::DARK;
+            }
+        }
+        ui::draw(self, ui);
+    }
+}
+
+/// 从 icons/128x128.png 解码窗口图标（失败返回 None，仅影响外观）
+fn window_icon() -> Option<egui::IconData> {
+    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "\\icons\\128x128.png")).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    Some(egui::IconData {
+        width: w,
+        height: h,
+        rgba: img.into_raw(),
+    })
+}
+
+/// 系统分享面板：与 alcbc-tauri share_image 同语义——NSImage 交给
+/// NSSharingServicePicker，锚在窗口底部正中（对齐 Safari 右键分享行为，
+/// 2026-11 Mac Tauri 真机实测：临时文件 URL 会让微信扩展「发送失败」，
+/// 必须走 NSImage）。
+#[cfg(target_os = "macos")]
+static NS_VIEW_PTR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+/// 启动后第一帧把 winit NSView 指针存下（tauri 的 window.ns_view() 等价物）
+#[cfg(target_os = "macos")]
+fn capture_ns_view(frame: &eframe::Frame) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if NS_VIEW_PTR.get().is_some() {
+        return;
+    }
+    if let Some(win) = frame.winit_window() {
+        if let Ok(h) = win.window_handle() {
+            if let RawWindowHandle::AppKit(akh) = h.raw_window_handle() {
+                let _ = NS_VIEW_PTR.set(akh.ns_view.as_ptr() as usize);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn share_image(png: Vec<u8>) -> Result<(), String> {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSImage, NSSharingServicePicker, NSView};
+    use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSRectEdge, NSSize};
+
+    let ptr = *NS_VIEW_PTR.get().ok_or("window not ready")? as *mut NSView;
+    // update() 本就运行在 macOS 主线程，直接弹（tauri 版 run_on_main_thread 同理）
+    unsafe {
+        let view = &*ptr;
+        let data = NSData::with_bytes(&png);
+        let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+            return Err("分享图解码失败".into());
+        };
+        let items =
+            NSArray::from_retained_slice(&[Retained::cast_unchecked::<AnyObject>(image)]);
+        let picker =
+            NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items);
+        let rect = NSRect::new(
+            NSPoint::new(view.frame().size.width / 2.0, 0.0),
+            NSSize::new(1.0, 1.0),
+        );
+        picker.showRelativeToRect_ofView_preferredEdge(
+            rect,
+            view,
+            NSRectEdge(NSRectEdge::MinY.0 | NSRectEdge::MinX.0),
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(not(target_os = "macos"))]
+fn share_image(_png: Vec<u8>) -> Result<(), String> {
+    Err("not supported".into()) // Windows 没有系统分享面板（与 alcbc-tauri 一致）
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        // 对齐 alcbc-tauri：420×900 固定竖窗、不可缩放、不可最大化
+        viewport: egui::ViewportBuilder::default()
+            .with_title("丰盛教会动态")
+            .with_inner_size([420.0, 900.0])
+            .with_resizable(false)
+            .with_icon(window_icon().unwrap_or_else(|| {
+                // 兜底 1×1 透明图标，绝不因图标缺席 panic
+                egui::IconData {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 0],
+                }
+            })),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "alcbc-h5-rs",
+        options,
+        Box::new(|cc| {
+            let _ = cc;
+            Ok(Box::new(App::new()))
+        }),
+    )
+}

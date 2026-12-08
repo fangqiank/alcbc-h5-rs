@@ -1,0 +1,2072 @@
+//! UI：对齐 alcbc-tauri 壳内 H5 的完整界面（日历/列表/讲道/关于 + dock + 详情弹窗）
+//! 三张基准截图：月历视图、列表视图、讲道重温视图。
+
+use egui::{Align2, Color32, FontId, RichText, ScrollArea, Sense, Stroke, StrokeKind};
+
+use crate::calendar;
+use crate::data::Event;
+use crate::{App, ThemeMode, View, WN};
+
+// ── 小工具 ──────────────────────────────────────────────────
+
+#[derive(PartialEq, Clone, Copy)]
+enum St {
+    Future,
+    Live,
+    Done,
+}
+
+fn status_of(ev: &Event, now: i64) -> St {
+    if now < ev.start {
+        St::Future
+    } else if now <= ev.end {
+        St::Live
+    } else {
+        St::Done
+    }
+}
+
+fn day_events(app: &App, key: &str) -> Vec<Event> {
+    app.events
+        .as_ref()
+        .map(|v| {
+            v.iter()
+                .filter(|e| calendar::key_of(e.start) == key)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn month_events(app: &App) -> Vec<Event> {
+    let pre = calendar::month_prefix(app.y, app.m);
+    app.events
+        .as_ref()
+        .map(|v| {
+            let mut v: Vec<Event> = v
+                .iter()
+                .filter(|e| calendar::key_of(e.start).starts_with(&pre))
+                .cloned()
+                .collect();
+            v.sort_by_key(|e| e.start);
+            v
+        })
+        .unwrap_or_default()
+}
+
+/// 外链走系统浏览器（对齐 alcbc-tauri on_navigation 行为）
+fn open_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+fn header(ui: &mut egui::Ui, c: &crate::theme::Colors, text: &str) {
+    ui.label(RichText::new(text).strong().size(17.0).color(c.text));
+    ui.add_space(10.0);
+}
+
+/// 时间段文本（不含参与方式；H5 listTime）
+fn time_span(ev: &Event) -> String {
+    let same_day = calendar::key_of(ev.start) == calendar::key_of(ev.end);
+    if same_day && !ev.hide_endtime {
+        format!(
+            "{} – {}",
+            calendar::time_of(ev.start),
+            calendar::time_of(ev.end)
+        )
+    } else if same_day {
+        calendar::time_of(ev.start)
+    } else {
+        let k = |ts: i64| {
+            let key = calendar::key_of(ts);
+            format!(
+                "{}月{}日",
+                key[5..7].parse::<u32>().unwrap_or(0),
+                key[8..].parse::<u32>().unwrap_or(0)
+            )
+        };
+        format!("{} {} – {}", k(ev.start), calendar::time_of(ev.start), k(ev.end))
+    }
+}
+
+/// 参与方式后缀（H5 modeLabel：线下是常态不标）
+fn mode_suffix(ev: &Event) -> String {
+    if ev.mode.is_empty() || ev.mode == "线下" {
+        String::new()
+    } else {
+        format!(" · {}", ev.mode)
+    }
+}
+
+fn time_line(ev: &Event) -> String {
+    format!("{}{}", time_span(ev), mode_suffix(ev))
+}
+
+// ── 入口 ────────────────────────────────────────────────────
+
+pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）
+    if app.audio.meta.loaded.load(std::sync::atomic::Ordering::Acquire) {
+        egui::Panel::bottom("player")
+            .exact_size(76.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 14,
+                        right: 14,
+                        top: 0,
+                        bottom: 4,
+                    }),
+            )
+            .show_inside(ui, |ui| player_bar(app, ui));
+    }
+    // 底部 dock（浮动胶囊，居中）
+    egui::Panel::bottom("dock")
+        .exact_size(64.0)
+        .frame(
+            egui::Frame::new()
+                .fill(Color32::TRANSPARENT)
+                .inner_margin(egui::Margin::symmetric(0, 8)),
+        )
+        .show_inside(ui, |ui| dock(app, ui));
+
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(app.colors.window)
+                .inner_margin(egui::Margin::same(14)),
+        )
+        .show_inside(ui, |ui| match app.view {
+            View::Cal => cal_view(app, ui),
+            View::List => list_view(app, ui),
+            View::Preach => preach_view(app, ui),
+            View::About => about_view(app, ui),
+        });
+
+    detail_modal(app, ui.ctx());
+}
+
+fn player_bar(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    let meta = &app.audio.meta;
+    let playing = meta.playing.load(std::sync::atomic::Ordering::Acquire);
+    let pos = meta.position.load(std::sync::atomic::Ordering::Acquire);
+    let dur = meta.duration.load(std::sync::atomic::Ordering::Acquire);
+    let fmt = |s: u32| format!("{:02}:{:02}", s / 60, s % 60);
+    // H5 .pplayer：surface 圆角 16 卡，42px accent 圆钮 + 标题 + 进度 + 时间 + ✕
+    egui::Frame::new()
+        .fill(c.surface)
+        .stroke(Stroke::new(1.0, c.card_line))
+        .corner_radius(16.0)
+        .inner_margin(egui::Margin::symmetric(12, 9))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (br, br_resp) = ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::click());
+                {
+                    let p = ui.painter();
+                    p.circle_filled(br.center(), 21.0, c.accent);
+                    draw_play_icon(p, br.center(), playing, c.on_accent);
+                }
+                if br_resp.clicked() {
+                    app.audio.toggle_pause();
+                }
+                ui.add_space(10.0);
+                let title = meta.title.lock().unwrap().clone();
+                ui.vertical(|ui| {
+                    // 标题行 + ✕ 停止（右缘）
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(title).size(12.5).strong().color(c.text),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new(
+                                    RichText::new("✕").size(11.0).color(c.secondary),
+                                ).frame(false))
+                                .clicked()
+                            {
+                                app.audio.stop();
+                            }
+                        });
+                    });
+                    // 进度细条 + 时间
+                    let w = ui.available_width();
+                    let (pb, _) = ui.allocate_exact_size(egui::vec2(w, 3.0), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(pb, 1.5, c.outline);
+                    if dur > 0 {
+                        p.rect_filled(
+                            egui::Rect::from_min_size(pb.min, egui::vec2(pb.width() * (pos as f32 / dur as f32), 3.0)),
+                            1.5,
+                            c.accent,
+                        );
+                    }
+                    p.text(
+                        egui::pos2(pb.right(), pb.top() - 1.0),
+                        Align2::RIGHT_BOTTOM,
+                        if dur > 0 {
+                            format!("{} / {}", fmt(pos), fmt(dur))
+                        } else {
+                            fmt(pos)
+                        },
+                        FontId::proportional(10.0),
+                        c.secondary,
+                    );
+                });
+            });
+        });
+}
+
+/// 播放/暂停图标（painter 矢量，H5 .pplay SVG 同款造型）
+fn draw_play_icon(p: &egui::Painter, center: egui::Pos2, playing: bool, color: Color32) {
+    if playing {
+        // 双竖杠
+        for dx in [-4.5_f32, 4.5] {
+            let bar = egui::Rect::from_center_size(
+                egui::pos2(center.x + dx, center.y),
+                egui::vec2(4.0, 16.0),
+            );
+            p.rect_filled(bar, 1.5, color);
+        }
+    } else {
+        // 三角
+        let tri = [
+            egui::pos2(center.x - 5.0, center.y - 9.0),
+            egui::pos2(center.x - 5.0, center.y + 9.0),
+            egui::pos2(center.x + 9.0, center.y),
+        ];
+        p.add(egui::Shape::convex_polygon(tri.to_vec(), color, Stroke::NONE));
+    }
+}
+
+// ── 底部 dock ───────────────────────────────────────────────
+
+fn dock(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+        ui.add_space(2.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 46.0), Sense::hover());
+        let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(240.0, 44.0));
+        ui.painter()
+            .rect_filled(pill, 22.0, c.surface.gamma_multiply(1.0));
+        ui.painter()
+            .rect_stroke(pill, 22.0, Stroke::new(0.8, c.outline), egui::StrokeKind::Inside);
+
+        let tabs = [
+            (View::Cal, Icon::Cal, "日历"),
+            (View::List, Icon::List, "列表"),
+            (View::Preach, Icon::Mic, "讲道"),
+            (View::About, Icon::Info, "关于"),
+        ];
+        let w = pill.width() / 4.0;
+        for (i, (v, icon, tip)) in tabs.iter().enumerate() {
+            let center = egui::pos2(pill.left() + w * (i as f32 + 0.5), pill.center().y);
+            let cell = egui::Rect::from_center_size(center, egui::vec2(w - 6.0, 36.0));
+            let selected = app.view == *v;
+            if selected {
+                ui.painter()
+                    .rect_filled(cell, 18.0, c.accent.gamma_multiply(0.28));
+            }
+            let resp = ui.interact(cell, egui::Id::new(("dock", i)), Sense::click());
+            if resp.clicked() {
+                app.view = *v;
+                if *v == View::Preach {
+                    app.start_sermons();
+                }
+            }
+            if resp.hovered() && !selected {
+                ui.painter()
+                    .rect_filled(cell, 18.0, c.surface_hover.gamma_multiply(0.6));
+            }
+            draw_icon(ui, cell.center(), *icon, if selected { c.accent } else { c.dim });
+        }
+        // 语音搜索说明（H5 的 mic 位在原生端无 Speech API）
+        if app.view == View::Preach {
+            // 讲道视图 mic 高亮由上面 selected 逻辑处理
+        }
+        let _ = tip_unused();
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Cal,
+    List,
+    Mic,
+    Info,
+}
+
+fn draw_icon(ui: &egui::Ui, center: egui::Pos2, icon: Icon, color: Color32) {
+    let p = ui.painter();
+    let f = |s: f32| FontId::proportional(s);
+    match icon {
+        Icon::Cal => {
+            let r = egui::Rect::from_center_size(center, egui::vec2(18.0, 16.0));
+            p.rect_stroke(
+                r,
+                4.0,
+                Stroke::new(1.6, color),
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment(
+                [egui::pos2(r.left() + 3.0, r.top() + 5.0), egui::pos2(r.right() - 3.0, r.top() + 5.0)],
+                Stroke::new(1.2, color),
+            );
+            p.line_segment(
+                [egui::pos2(r.center().x, r.top()), egui::pos2(r.center().x, r.top() + 4.0)],
+                Stroke::new(1.6, color),
+            );
+        }
+        Icon::List => {
+            for i in 0..3 {
+                let y = center.y - 6.0 + i as f32 * 6.0;
+                p.line_segment(
+                    [egui::pos2(center.x - 8.0, y), egui::pos2(center.x + 8.0, y)],
+                    Stroke::new(1.8, color),
+                );
+            }
+        }
+        Icon::Mic => {
+            let capsule = egui::Rect::from_center_size(
+                egui::pos2(center.x, center.y - 4.0),
+                egui::vec2(9.0, 14.0),
+            );
+            p.rect_stroke(capsule, 4.5, Stroke::new(1.6, color), egui::StrokeKind::Inside);
+            p.line_segment(
+                [
+                    egui::pos2(center.x, center.y + 4.0),
+                    egui::pos2(center.x, center.y + 9.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+            p.line_segment(
+                [
+                    egui::pos2(center.x - 5.0, center.y + 9.0),
+                    egui::pos2(center.x + 5.0, center.y + 9.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+        }
+        Icon::Info => {
+            p.circle_stroke(center, 9.0, Stroke::new(1.6, color));
+            p.text(center + egui::vec2(0.0, 0.5), Align2::CENTER_CENTER, "i", f(11.0), color);
+        }
+    }
+}
+
+fn tip_unused() {}
+
+// ── 日历视图（基准截图 1）─────────────────────────────────
+
+fn cal_view(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    header(ui, &c, "丰盛华人浸信会 · 教会动态");
+
+    // 月份行（对齐 H5：月历固定显示当月，无翻月导航；跨月只经周条点击）
+    ui.label(
+        RichText::new(format!("{}年{}月", app.y, app.m))
+            .strong()
+            .size(21.0)
+            .color(c.text),
+    );
+    ui.add_space(8.0);
+
+    let today_key = calendar::key_of(app.now_ts());
+    let now = app.now_ts();
+
+    // 本周卡（H5 .weekstrip：surface + 1px line 边 + 圆角 16）
+    let wk = calendar::week_keys(&today_key);
+    let wk_count: usize = wk.iter().map(|k| day_events(app, k).len()).sum();
+    egui::Frame::new()
+        .fill(c.surface)
+        .stroke(Stroke::new(1.0, c.outline))
+        .corner_radius(16.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("本周").strong().size(14.0).color(c.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("本周 {wk_count} 个活动"))
+                            .size(11.5)
+                            .color(c.secondary),
+                    );
+                });
+            });
+            let wlab = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+            let cell_w = (ui.available_width() - 6.0 * 3.0) / 7.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0; // 与 cell_w 的 3px 间隔预算一致，否则末格被截断
+                for (i, k) in wk.iter().enumerate() {
+                    let evs = day_events(app, k);
+                    let is_today = *k == today_key;
+                    let is_sel = app.sel.as_deref() == Some(k.as_str());
+                    let mut clicked = false;
+                    week_cell(ui, &c, wlab[i], k, is_today, is_sel, &evs, cell_w, &mut clicked);
+                    if clicked {
+                        jump_to_key(app, k);
+                    }
+                }
+            });
+        });
+    ui.add_space(8.0);
+
+    // 月网格（H5 .calcard：surface + 1px line 边 + 圆角 16）
+    let mut clicked: Option<String> = None;
+    egui::Frame::new()
+        .fill(c.surface)
+        .stroke(Stroke::new(1.0, c.outline))
+        .corner_radius(16.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            let mcw = (ui.available_width() - 6.0 * 6.0) / 7.0;
+            let hw = mcw; // 表头与格同宽，避免把 Grid 列撑爆裁掉「六」列
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0; // 与 Grid spacing.x 一致，表头不撑爆列宽
+                for w in WN {
+                    ui.add_sized([hw, 14.0], egui::Label::new(RichText::new(w.to_string()).color(c.dim)));
+                }
+            });
+            // H5 .weekrow：表头下 1px line 分割线
+            let lw = ui.available_width();
+            let (lr, _) = ui.allocate_exact_size(egui::vec2(lw, 1.0), Sense::hover());
+            ui.painter().hline(
+                lr.left()..=lr.right(),
+                lr.center().y,
+                (1.0, c.outline),
+            );
+            egui::Grid::new("month_grid")
+                .num_columns(7)
+                .min_col_width(mcw)
+                .spacing([6.0, 4.0])
+                .show(ui, |ui| {
+                    let mut col = 0;
+                    for cell in calendar::month_grid(app.y, app.m) {
+                        match cell {
+                            None => {
+                                ui.label("");
+                            }
+                            Some(k) => {
+                                let is_sel = app.sel.as_deref() == Some(k.as_str());
+                                month_cell(
+                                    ui,
+                                    &c,
+                                    &k,
+                                    &today_key,
+                                    now,
+                                    is_sel,
+                                    mcw,
+                                    &day_events(app, &k),
+                                    &mut clicked,
+                                );
+                            }
+                        }
+                        col += 1;
+                        if col % 7 == 0 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        });
+    if let Some(k) = clicked {
+        app.sel = Some(k);
+    }
+    ui.add_space(8.0);
+
+    // 当日活动
+    let sel = app.sel.clone().unwrap_or_else(|| today_key.clone());
+    let evs = day_events(app, &sel);
+    let w = calendar::weekday_from_key(&sel);
+    ui.label(
+        RichText::new(format!(
+            "{}月{}日 · 周{} · {} 个活动",
+            sel[5..7].parse::<u32>().unwrap_or(0),
+            sel[8..].parse::<u32>().unwrap_or(0),
+            WN[w],
+            evs.len()
+        ))
+        .strong()
+        .size(13.5)
+        .color(c.secondary),
+    );
+    ui.add_space(6.0);
+
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        if evs.is_empty() {
+            ui.label(RichText::new("这一天没有活动。").color(c.dim));
+            ui.add_space(6.0);
+        } else {
+            for ev in &evs {
+                let mut open = false;
+                cal_card(ui, &c, ev, now, &mut open);
+                ui.add_space(0.0); // H5 calmode：相邻卡贴合 -1px 并边，成连续列表
+                if open {
+                    app.detail = Some(ev.clone());
+                    if ev.title.contains("主日敬拜") {
+                        app.start_worship();
+                    }
+                }
+            }
+        }
+        mprog(app, ui);
+    });
+}
+
+// ── 列表视图（基准截图 2）─────────────────────────────────
+
+fn list_view(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    header(
+        ui,
+        &c,
+        &format!(
+            "丰盛华人浸信会 · {}年{}月活动列表",
+            app.y, app.m
+        ),
+    );
+    // 拉取失败/未就绪时如实显示（不能让「暂无活动」掩盖失败）
+    if app.events.is_none() {
+        match &app.error {
+            Some(e) => {
+                ui.colored_label(c.danger, RichText::new(format!("加载失败：{e}")));
+                if ui.button("重试").clicked() {
+                    app.error = None;
+                    app.start_events();
+                }
+            }
+            None => {
+                ui.label(RichText::new("加载中…").color(c.secondary));
+                return;
+            }
+        }
+    }
+    let now = app.now_ts();
+    let today_key = calendar::key_of(now);
+    let evs = month_events(app);
+
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        if evs.is_empty() {
+            ui.label(RichText::new("本月暂无活动。").color(c.dim));
+            return;
+        }
+        let mut last_key = String::new();
+        for ev in &evs {
+            let k = calendar::key_of(ev.start);
+            if k != last_key {
+                last_key = k.clone();
+                let w = calendar::weekday_from_key(&k);
+                ui.add_space(10.0);
+                // H5 .dhead：12.5px 加粗 muted，「· 今天」用 live 色
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}月{}日 周{}",
+                            k[5..7].parse::<u32>().unwrap_or(0),
+                            k[8..].parse::<u32>().unwrap_or(0),
+                            WN[w]
+                        ))
+                        .strong()
+                        .size(12.5)
+                        .color(c.secondary),
+                    );
+                    if k == today_key {
+                        ui.label(RichText::new("· 今天").strong().size(12.5).color(c.live));
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            let mut open = false;
+            event_card(ui, &c, ev, now, &mut open);
+            ui.add_space(6.0);
+            if open {
+                app.detail = Some(ev.clone());
+                if ev.title.contains("主日敬拜") {
+                    app.start_worship();
+                }
+            }
+        }
+        mprog(app, ui);
+    });
+}
+
+// ── 讲道视图（基准截图 3）─────────────────────────────────
+
+fn preach_view(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    app.start_sermons();
+    header(ui, &c, "丰盛华人浸信会 · 讲道重温");
+
+    let Some(posts) = app.sermons.clone() else {
+        if let Some(e) = &app.sermons_error {
+            ui.label(RichText::new(format!("讲道加载失败：{e}")).color(c.danger));
+            if ui.button("重试").clicked() {
+                app.sermons_started = false;
+                app.sermons_error = None;
+                app.start_sermons();
+            }
+        } else {
+            ui.label(RichText::new("加载中…").color(c.secondary));
+        }
+        return;
+    };
+    if posts.is_empty() {
+        ui.label(RichText::new("暂无讲道").color(c.dim));
+        return;
+    }
+
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.add_space(4.0);
+        for s in posts.iter() {
+            let mut play = false;
+            sermon_card(ui, &c, s, &app.audio, &mut play);
+            if play {
+                if s.audio.is_empty() {
+                    open_url(&s.link); // 无音频：退化为打开原帖
+                } else {
+                    app.audio.play(&s.audio, &s.title, &s.link);
+                }
+            }
+            ui.add_space(10.0);
+        }
+    });
+}
+
+fn sermon_card(
+    ui: &mut egui::Ui,
+    c: &crate::theme::Colors,
+    s: &crate::data::Sermon,
+    audio: &crate::audio::AudioHandle,
+    play: &mut bool,
+) {
+    // H5 播放语义：本卡是当前曲目时按钮变 ⏸（暂停/继续），否则开播
+    let is_cur = *audio.meta.link.lock().unwrap() == s.link;
+    let playing = is_cur && audio.meta.playing.load(std::sync::atomic::Ordering::Acquire);
+    let (pos, dur) = {
+        let m = &audio.meta;
+        (
+            m.position.load(std::sync::atomic::Ordering::Acquire),
+            m.duration.load(std::sync::atomic::Ordering::Acquire),
+        )
+    };
+    let resp = egui::Frame::new()
+        .fill(c.surface)
+        .stroke(Stroke::new(1.0, c.card_line))
+        .corner_radius(0.0) // H5 .pcard：直角、card-line 边
+        .show(ui, |ui| {
+            // 封面：feature image（http loader 拉取），1200:630 全宽；
+            // 播放钮 52px accent 圆位于封面内侧 right:10 bottom:10（H5 .pplay）
+            let avail = ui.available_width();
+            if !s.image.is_empty() {
+                let ch = avail * 630.0 / 1200.0;
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(avail, ch), Sense::hover());
+                let img = egui::Image::from_uri(&s.image)
+                    .maintain_aspect_ratio(true)
+                    .fit_to_exact_size(egui::vec2(avail, ch));
+                ui.put(rect, img);
+                let br = egui::Rect::from_center_size(
+                    egui::pos2(rect.right() - 10.0 - 26.0, rect.bottom() - 10.0 - 26.0),
+                    egui::vec2(52.0, 52.0),
+                );
+                let presp = ui.interact(br, egui::Id::new(("play", &s.link)), Sense::click());
+                let p = ui.painter();
+                p.circle_filled(br.center(), 26.0, c.accent);
+                draw_play_icon(p, br.center(), playing, c.on_accent);
+                if presp.clicked() {
+                    if is_cur {
+                        audio.toggle_pause(); // 本卡播放中：再点 = 暂停/继续
+                    } else {
+                        *play = true;
+                    }
+                }
+            } else {
+                // H5 .pcover-ph：🎙 占位（GBK 控制台限制，egui 画 ✦ 代替）
+                let ch = avail * 630.0 / 1200.0;
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(avail, ch), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, c.accent_soft);
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    "✦",
+                    FontId::proportional(44.0),
+                    c.accent.gamma_multiply(0.55),
+                );
+            }
+            // H5 .pbody：padding 12px 14px 14px
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: 14,
+                    right: 14,
+                    top: 12,
+                    bottom: 14,
+                })
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    // .pmeta：讲员胶囊（accent 字 + accent-soft 底）+ 日期
+                    ui.horizontal(|ui| {
+                        let speaker = if s.speaker.is_empty() { "讲员待更新" } else { &s.speaker };
+                        let (pr, _) =
+                            ui.allocate_exact_size(egui::vec2(90.0, 21.0), Sense::hover());
+                        ui.painter().rect_filled(pr, 11.0, c.accent_soft);
+                        ui.painter().text(
+                            pr.center(),
+                            Align2::CENTER_CENTER,
+                            speaker,
+                            FontId::proportional(12.0),
+                            c.accent,
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(s.date.clone()).size(12.0).color(c.secondary));
+                    });
+                    // .ptitle 16.5px（外链）；播放中此卡标题转 accent（.p-active）
+                    let title_col = if is_cur { c.accent } else { c.text };
+                    let title = ui.add(
+                        egui::Label::new(
+                            RichText::new(s.title.clone()).strong().size(16.5).color(title_col),
+                        )
+                        .selectable(false),
+                    );
+                    let tresp =
+                        ui.interact(title.rect, egui::Id::new(("stitle", &s.link)), Sense::click());
+                    if tresp.clicked() {
+                        open_url(&s.link);
+                    }
+                    // .pex 13.5px muted
+                    if !s.excerpt.is_empty() {
+                        ui.label(RichText::new(s.excerpt.clone()).size(13.5).color(c.secondary));
+                    }
+                });
+            // .pc-prog：播放中的卡，3px 进度条贴卡底
+            if is_cur {
+                let w = ui.max_rect().width();
+                let inner = ui.max_rect();
+                let pct = if dur > 0 {
+                    (pos as f32 / dur as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(inner.left(), inner.bottom() - 3.0),
+                        egui::vec2(w, 3.0),
+                    ),
+                    0.0,
+                    c.outline,
+                );
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(inner.left(), inner.bottom() - 3.0),
+                        egui::vec2(w * pct, 3.0),
+                    ),
+                    0.0,
+                    c.accent,
+                );
+            }
+        })
+        .response;
+}
+
+// ── 关于视图（基准截图 4）─────────────────────────────────
+
+fn about_view(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // 主题三档玻璃胶囊（右对齐）——horizontal 包一层，行高取内容高，
+        // 不让 RTL 布局直接撑满父 ui 全高
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                theme_pill(app, ui);
+                ui.label(RichText::new(theme_label(app.theme_mode)).size(12.5).color(c.secondary));
+            });
+        });
+        ui.add_space(14.0);
+
+        // 教会信息卡（H5 .aboutcard：surface + card-line 1px 边、直角、padding 22 18、内容居中）
+        egui::Frame::new()
+            .fill(c.surface)
+            .stroke(Stroke::new(1.0, c.card_line))
+            .corner_radius(0.0)
+            .inner_margin(egui::Margin::symmetric(18, 22))
+            .show(ui, |ui| {
+            // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）
+            let logo_uri = format!(
+                "file:///{}/icons/logo-midgold.png", // Windows file URL 需三斜杠
+                env!("CARGO_MANIFEST_DIR").replace('\\', "/")
+            );
+            let avail = ui.available_width();
+            let lw = (avail * 0.8).min(250.0);
+            let lh = lw * 480.0 / 1947.0;
+            let (lrect, _) = ui
+                .allocate_exact_size(egui::vec2(avail, lh), Sense::hover());
+            let img = egui::Image::from_uri(&logo_uri)
+                .maintain_aspect_ratio(true)
+                .fit_to_exact_size(egui::vec2(lw, lh));
+            ui.put(egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)), img);
+            ui.add_space(16.0);
+            // H5 .ab-rule：6px 高、上下各一条 card-line 细线（双线分隔）
+            let (rrect, _) = ui.allocate_exact_size(egui::vec2(avail, 6.0), Sense::hover());
+            ui.painter().hline(
+                rrect.left()..=rrect.right(),
+                rrect.top(),
+                (1.0, c.card_line),
+            );
+            ui.painter().hline(
+                rrect.left()..=rrect.right(),
+                rrect.bottom(),
+                (1.0, c.card_line),
+            );
+            ui.add_space(20.0);
+
+            // 聚会时间
+            section_head(ui, &c, "聚会时间", "Service Times");
+            ui.add_space(4.0);
+            dotted_row(ui, &c, "主日崇拜", "周日 3:00 PM");
+            dotted_row(ui, &c, "祷告会", "周三 7:00 PM");
+            dotted_row(ui, &c, "小组", "每月第2个周五/六 7:00 PM");
+            ui.add_space(10.0);
+
+            // 联系我们
+            section_head(ui, &c, "联系我们", "Contact");
+            ui.add_space(4.0);
+            contact_row(ui, &c, ContactIcon::Pin, "#212, 240 Midpark Way SE\nCalgary, AB（点击打开地图）", || {
+                open_url("https://maps.google.com/?q=240+Midpark+Way+SE+%23212,+Calgary,+AB");
+            });
+            contact_row(ui, &c, ContactIcon::Globe, "官网 abundantlifecbc.org", || {
+                open_url("https://www.abundantlifecbc.org/");
+            });
+            contact_row(ui, &c, ContactIcon::Phone, "电话：", || {});
+        });
+
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+        ui.label(
+            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                .size(10.0)
+                .color(c.secondary.gamma_multiply(0.6)),
+        );
+    });
+    }); // ScrollArea
+}
+
+fn theme_label(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::Auto => "跟随系统",
+        ThemeMode::Light => "明亮",
+        ThemeMode::Dark => "暗",
+    }
+}
+
+/// 三档玻璃胶囊：电脑（跟随系统）/ 太阳（明亮）/ 月亮（暗）
+fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(148.0, 40.0), Sense::hover());
+    ui.painter().rect_filled(rect, 20.0, c.panel);
+    ui.painter()
+        .rect_stroke(rect, 20.0, Stroke::new(0.8, c.outline), egui::StrokeKind::Inside);
+    let cell_w = 44.0;
+    let modes = [ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark];
+    for (i, mode) in modes.iter().enumerate() {
+        let center = egui::pos2(rect.left() + 14.0 + cell_w * (i as f32 + 0.5), rect.center().y);
+        let cell = egui::Rect::from_center_size(center, egui::vec2(40.0, 30.0));
+        let selected = app.theme_mode == *mode;
+        if selected {
+            ui.painter()
+                .rect_stroke(cell, 15.0, Stroke::new(1.2, c.accent), egui::StrokeKind::Inside);
+        }
+        let resp = ui.interact(cell, egui::Id::new(("theme", i)), Sense::click());
+        if resp.clicked() {
+            app.theme_mode = *mode;
+        }
+        let col = if selected { c.accent } else { c.secondary };
+        let p = ui.painter();
+        match i {
+            0 => {
+                // 电脑：屏幕 + 支架 + 底座
+                let scr = egui::Rect::from_center_size(
+                    egui::pos2(center.x, center.y - 3.0),
+                    egui::vec2(20.0, 14.0),
+                );
+                p.rect_stroke(scr, 3.0, Stroke::new(1.5, col), egui::StrokeKind::Inside);
+                p.line_segment(
+                    [
+                        egui::pos2(center.x, center.y + 4.0),
+                        egui::pos2(center.x, center.y + 8.0),
+                    ],
+                    Stroke::new(1.5, col),
+                );
+                p.line_segment(
+                    [
+                        egui::pos2(center.x - 6.0, center.y + 8.0),
+                        egui::pos2(center.x + 6.0, center.y + 8.0),
+                    ],
+                    Stroke::new(1.5, col),
+                );
+            }
+            1 => {
+                // 太阳：圆 + 8 射线
+                p.circle_stroke(center, 5.0, Stroke::new(1.5, col));
+                for k in 0..8 {
+                    let a = k as f32 * std::f32::consts::TAU / 8.0;
+                    let d0 = 7.5;
+                    let d1 = 10.5;
+                    p.line_segment(
+                        [
+                            center + egui::vec2(a.cos() * d0, a.sin() * d0),
+                            center + egui::vec2(a.cos() * d1, a.sin() * d1),
+                        ],
+                        Stroke::new(1.3, col),
+                    );
+                }
+            }
+            _ => {
+                // 月亮：双圆差集（外圆填充 + 内圆用面板色遮出月牙）
+                p.circle_filled(center, 6.5, col);
+                p.circle_filled(center + egui::vec2(3.4, -1.2), 5.4, c.panel);
+                p.circle_stroke(center, 6.5, Stroke::new(1.0, col));
+            }
+        }
+    }
+}
+
+fn rule(ui: &mut egui::Ui, c: &crate::theme::Colors) {
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 2.0), Sense::hover());
+    ui.painter().line_segment(
+        [rect.left_center(), rect.right_center()],
+        Stroke::new(1.0, c.accent.gamma_multiply(0.55)),
+    );
+}
+
+fn section_head(ui: &mut egui::Ui, c: &crate::theme::Colors, zh: &str, en: &str) {
+    // H5 .ab-sec：11px 加粗 muted、居中；英文 400 权重 70% 透明度
+    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(zh).strong().size(11.0).color(c.secondary));
+            ui.label(
+                RichText::new(en)
+                    .size(11.0)
+                    .color(c.secondary.gamma_multiply(0.7)),
+            );
+        });
+    });
+}
+
+/// 标签 ⋯⋯ 点线 ⋯⋯ 值（值 accent 加粗，对齐 H5 ab-times 行）
+fn dotted_row(ui: &mut egui::Ui, c: &crate::theme::Colors, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        let lw = 72.0;
+        let vw = 150.0;
+        ui.label(RichText::new(label).size(13.5).color(c.text));
+        let x0 = ui.cursor().left() + 6.0;
+        let x1 = ui.available_width() - vw + ui.cursor().left();
+        let y = ui.cursor().center().y;
+        let mut x = x0;
+        while x < x1 - 6.0 {
+            ui.painter().circle_filled(egui::pos2(x, y), 0.8, c.dim);
+            x += 6.0;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).strong().size(13.5).color(c.accent));
+        });
+    });
+}
+
+enum ContactIcon {
+    Pin,
+    Globe,
+    Phone,
+}
+
+fn draw_contact_icon(ui: &egui::Ui, center: egui::Pos2, icon: &ContactIcon, color: Color32) {
+    let p = ui.painter();
+    match icon {
+        ContactIcon::Pin => {
+            p.circle_stroke(center - egui::vec2(0.0, 3.0), 5.0, Stroke::new(1.5, color));
+            p.line_segment(
+                [center - egui::vec2(0.0, -2.0), center + egui::vec2(0.0, 4.0)],
+                Stroke::new(1.5, color),
+            );
+        }
+        ContactIcon::Globe => {
+            p.circle_stroke(center, 7.0, Stroke::new(1.4, color));
+            p.line_segment(
+                [
+                    egui::pos2(center.x - 7.0, center.y),
+                    egui::pos2(center.x + 7.0, center.y),
+                ],
+                Stroke::new(1.0, color),
+            );
+            p.line_segment(
+                [
+                    egui::pos2(center.x, center.y - 7.0),
+                    egui::pos2(center.x, center.y + 7.0),
+                ],
+                Stroke::new(1.0, color),
+            );
+        }
+        ContactIcon::Phone => {
+            let r = egui::Rect::from_center_size(center, egui::vec2(10.0, 14.0));
+            p.rect_stroke(r, 3.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);
+            p.circle_filled(egui::pos2(center.x, center.y + 4.0), 1.2, color);
+        }
+    }
+}
+
+fn contact_row(
+    ui: &mut egui::Ui,
+    c: &crate::theme::Colors,
+    icon: ContactIcon,
+    text: &str,
+    action: impl FnOnce(),
+) {
+    ui.horizontal(|ui| {
+        let (irect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+        draw_contact_icon(ui, irect.center(), &icon, c.accent);
+        let btn = ui.add(
+            egui::Button::new(RichText::new(text).size(12.5).color(c.text)).frame(false),
+        );
+        if btn.clicked() {
+            action();
+        }
+    });
+    ui.add_space(2.0);
+}
+
+// ── 本周条 / 月格 ───────────────────────────────────────────
+
+#[allow(clippy::too_many_arguments)]
+fn week_cell(
+    ui: &mut egui::Ui,
+    c: &crate::theme::Colors,
+    lab: &str,
+    key: &str,
+    is_today: bool,
+    is_sel: bool,
+    evs: &[Event],
+    cell_w: f32,
+    clicked: &mut bool,
+) {
+    // 对齐 H5 .wdcell：圆角 chip；今天 = 放大 1.14 + accent 边框底色；选中 = accent-soft 底
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 62.0), Sense::click());
+    *clicked = resp.clicked();
+    if is_today {
+        ui.painter()
+            .rect_filled(rect, 10.0, c.accent.gamma_multiply(0.16));
+        ui.painter()
+            .rect_stroke(rect, 10.0, Stroke::new(1.2, c.accent), StrokeKind::Inside);
+    } else if is_sel {
+        ui.painter()
+            .rect_filled(rect, 10.0, c.accent.gamma_multiply(0.10));
+    } else {
+        ui.painter()
+            .rect_stroke(rect, 10.0, Stroke::new(0.5, c.outline), StrokeKind::Inside);
+    }
+    let sc = if is_today { 1.14 } else { 1.0 }; // 今天：放大镜
+    let cx = rect.center().x;
+    ui.painter().text(
+        egui::pos2(cx, rect.top() + 13.0),
+        Align2::CENTER_CENTER,
+        lab,
+        FontId::proportional(10.5 * sc),
+        c.secondary,
+    );
+    let day: u32 = key[8..].parse().unwrap_or(0);
+    ui.painter().text(
+        egui::pos2(cx, rect.center().y + 3.0),
+        Align2::CENTER_CENTER,
+        day.to_string(),
+        FontId::proportional(17.0 * sc),
+        if is_today { c.accent } else { c.text },
+    );
+    // 圆点行：H5 语义 — 最多 2 个圆点，超过 3 个改画 +N
+    let dy = rect.bottom() - 11.0;
+    let shown = evs.iter().take(2);
+    let more = if evs.len() > 3 {
+        Some(format!("+{}", evs.len() - 3))
+    } else {
+        None
+    };
+    let more_w = more.as_ref().map_or(0.0, |m| 16.0);
+    let total_w = shown.count() as f32 * 9.0 - 9.0 + if more.is_some() { 4.0 + more_w } else { 0.0 };
+    let mut x = cx - total_w / 2.0;
+    for e in evs.iter().take(2) {
+        let p = egui::pos2(x, dy);
+        if e.cancelled {
+            // H5 .dot-x：danger 红 ×
+            ui.painter().text(
+                p,
+                Align2::CENTER_CENTER,
+                "×",
+                FontId::proportional(9.0),
+                c.danger,
+            );
+        } else {
+            let dot = if c.dark { lift(e.color) } else { e.color };
+            ui.painter().circle_filled(p, 3.0, dot);
+        }
+        x += 9.0;
+    }
+    if let Some(m) = more {
+        ui.painter().text(
+            egui::pos2(x + more_w / 2.0, dy),
+            Align2::CENTER_CENTER,
+            m,
+            FontId::proportional(9.5),
+            c.secondary,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn month_cell(
+    ui: &mut egui::Ui,
+    c: &crate::theme::Colors,
+    key: &str,
+    today_key: &str,
+    now: i64,
+    is_sel: bool,
+    cell_w: f32,
+    evs: &[Event],
+    clicked: &mut Option<String>,
+) {
+    let day: u32 = key[8..].parse().unwrap_or(0);
+    let is_today = key == today_key;
+    let live = is_today && evs.iter().any(|e| now >= e.start && now <= e.end);
+
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 42.0), Sense::click());
+    if resp.clicked() {
+        *clicked = Some(key.to_owned());
+    }
+    if evs.iter().any(|e| e.cancelled) {
+        // H5 .day.has-cx：整格柔和警示底
+        ui.painter()
+            .rect_filled(rect, 8.0, c.danger.gamma_multiply(0.12));
+    }
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, 8.0, c.surface_hover);
+    }
+    let center_num = rect.center() - egui::vec2(0.0, 6.0);
+    if is_sel {
+        ui.painter().circle_filled(center_num, 13.0, c.accent);
+        ui.painter().text(
+            center_num,
+            Align2::CENTER_CENTER,
+            day.to_string(),
+            FontId::proportional(14.0),
+            c.on_accent,
+        );
+    } else if is_today {
+        ui.painter()
+            .circle_stroke(center_num, 13.0, Stroke::new(1.5, c.accent));
+        ui.painter().text(
+            center_num,
+            Align2::CENTER_CENTER,
+            day.to_string(),
+            FontId::proportional(14.0),
+            c.accent,
+        );
+    } else {
+        ui.painter().text(
+            center_num,
+            Align2::CENTER_CENTER,
+            day.to_string(),
+            FontId::proportional(14.0),
+            c.text,
+        );
+    }
+    // 圆点：最多 3 个（取消→danger ×），>3 追加 +N（H5 .more）
+    let n = evs.len().min(3);
+    let more = (evs.len() > 3).then(|| format!("+{}", evs.len() - 3));
+    let dots_w = n as f32 * 7.0 + more.as_ref().map_or(0.0, |m| 4.0 + 12.0);
+    let dx = rect.center().x - dots_w / 2.0;
+    let dy = rect.center().y + 14.0;
+    for (i, e) in evs.iter().take(n).enumerate() {
+        let p = egui::pos2(dx + i as f32 * 7.0, dy);
+        if e.cancelled {
+            ui.painter().text(p, Align2::CENTER_CENTER, "×", FontId::proportional(9.0), c.danger);
+        } else {
+            ui.painter().circle_filled(p, 2.5, if c.dark { lift(e.color) } else { e.color });
+        }
+    }
+    if let Some(m) = more {
+        ui.painter().text(
+            egui::pos2(dx + n as f32 * 7.0 + 4.0 + 6.0, dy),
+            Align2::CENTER_CENTER,
+            m,
+            FontId::proportional(9.0),
+            c.secondary,
+        );
+    }
+    if live {
+        ui.painter().text(
+            rect.right_top() - egui::vec2(3.0, -2.0),
+            Align2::RIGHT_TOP,
+            "●",
+            FontId::proportional(8.0),
+            c.accent,
+        );
+    }
+}
+
+fn draw_dots(ui: &egui::Ui, c: &crate::theme::Colors, center: egui::Pos2, dots: impl Iterator<Item = (Color32, bool)>) {
+    let dots: Vec<_> = dots.collect();
+    let spacing = 7.0_f32; // H5 .dot 5px + gap 2px
+    let start = center.x - (dots.len() as f32 - 1.0) * spacing / 2.0;
+    for (i, (color, cancelled)) in dots.iter().enumerate() {
+        let p = egui::pos2(start + i as f32 * spacing, center.y);
+        if *cancelled {
+            // H5 .dot-x：danger 红 ×（不随活动色）
+            ui.painter().text(
+                p,
+                Align2::CENTER_CENTER,
+                "×",
+                FontId::proportional(9.0),
+                c.danger,
+            );
+        } else {
+            ui.painter().circle_filled(p, 2.5, *color);
+        }
+    }
+}
+
+/// 暗色下提亮活动色（近似 CSS brightness(1.2)）——供 draw_dots 调用方共用
+fn lift(x: Color32) -> Color32 {
+    let f = |v: u8| -> u8 { (v as f32 * 1.2).min(255.0) as u8 };
+    Color32::from_rgb(f(x.r()), f(x.g()), f(x.b()))
+}
+
+// ── 活动卡（两个视图共用，逐值对齐 H5 styles.css .card）────
+
+/// 徽章（H5 .badge：done=线底灰字 / live=绿底+红点 / cx=红底白字）
+fn badge(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, st: St, alpha: f32) {
+    let (text, bg, fg) = if ev.cancelled {
+        ("已取消", c.danger, Color32::WHITE)
+    } else {
+        match st {
+            St::Done => ("已结束", c.outline, c.secondary),
+            St::Live => ("进行中", c.live_soft, c.live),
+            St::Future => return,
+        }
+    };
+    let galley_bg = bg.gamma_multiply(alpha);
+    let galley_fg = fg.gamma_multiply(alpha);
+    let (rect, _) = ui.allocate_at_least(egui::vec2(44.0, 18.0), Sense::hover());
+    let rect = egui::Rect::from_center_size(rect.center(), egui::vec2(46.0, 18.0));
+    ui.painter().rect_filled(rect, 9.0, galley_bg);
+    if st == St::Live && !ev.cancelled {
+        // H5 .badge.live::before：红色小圆点
+        ui.painter().circle_filled(
+            egui::pos2(rect.left() + 8.0, rect.center().y),
+            3.0,
+            c.danger.gamma_multiply(alpha),
+        );
+    }
+    ui.painter().text(
+        rect.center() + if st == St::Live && !ev.cancelled { egui::vec2(4.0, 0.0) } else { egui::Vec2::ZERO },
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(11.0),
+        galley_fg,
+    );
+}
+
+/// 活动卡（H5 .card：surface 底 + card-line 1px 边 + 直角 + 8px 色条顶格；
+/// 行：标题15 / 副题 / 时间 / 地点，均 muted；已结束整卡 55% 透明，取消标题划线）
+fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, open: &mut bool) {
+    let st = status_of(ev, now);
+    let dimmed = st == St::Done || ev.cancelled;
+    let alpha = if dimmed { 0.55 } else { 1.0 };
+    let col = |x: Color32| x.gamma_multiply(alpha);
+    let resp = egui::Frame::new()
+        .fill(col(c.surface))
+        .stroke(Stroke::new(1.0, col(c.card_line)))
+        .corner_radius(0.0)
+        .inner_margin(egui::Margin {
+            // 8px 色条 + 14px 间距（H5 padding:12px 14px 12px 22px）
+            left: 22,
+            right: 14,
+            top: 12,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                // 标题行 + 徽标（取消时划线变灰）
+                ui.horizontal(|ui| {
+                    let mut t = RichText::new(ev.title.clone()).size(15.0).color(col(c.text));
+                    t = if ev.cancelled {
+                        t.weak().strikethrough()
+                    } else {
+                        t.strong()
+                    };
+                    ui.label(t);
+                    badge(ui, c, ev, st, alpha);
+                });
+                if !ev.subtitle.is_empty() {
+                    ui.label(RichText::new(ev.subtitle.clone()).size(12.5).color(col(c.secondary)));
+                }
+                ui.label(RichText::new(time_line(ev)).size(12.5).color(col(c.secondary)));
+                if !ev.location.is_empty() {
+                    ui.label(RichText::new(ev.location.clone()).size(12.5).color(col(c.secondary)));
+                }
+            });
+        })
+        .response;
+    // 色条：贴卡左缘、全高（H5 .cbar absolute）
+    let r = resp.rect;
+    let bar_col = if c.dark {
+        // H5 暗色对活动色 filter:brightness(1.2) saturate(0.85) 的近似
+        lift(ev.color)
+    } else {
+        ev.color
+    };
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(r.left_top(), egui::vec2(8.0, r.height())),
+        0.0,
+        bar_col.gamma_multiply(alpha),
+    );
+    *open = resp.interact(Sense::click()).clicked();
+    // 系统分享：仅 macOS（Windows 无系统分享面板，tauri 版同款 not supported）
+    #[cfg(target_os = "macos")]
+    ui.horizontal(|ui| {
+        if ui.small_button("分享").clicked() {
+            let png = crate::share::share_png(ev);
+            if let Err(e) = crate::share_image(png) {
+                ui.label(RichText::new(format!("分享失败：{e}")).size(11.0).color(c.danger));
+            }
+        }
+    });
+}
+
+/// 月历视图当天卡（H5 calmode：76px 圆角缩略图替代色条，图盖色块，无图显色块+简写）
+fn cal_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, open: &mut bool) {
+    let st = status_of(ev, now);
+    let dimmed = st == St::Done || ev.cancelled;
+    let alpha = if dimmed { 0.55 } else { 1.0 };
+    let col = |x: Color32| x.gamma_multiply(alpha);
+    let ev_col = if c.dark { lift(ev.color) } else { ev.color };
+    let resp = egui::Frame::new()
+        .fill(col(c.surface))
+        .stroke(Stroke::new(1.0, col(c.card_line)))
+        .corner_radius(0.0)
+        .inner_margin(egui::Margin {
+            left: 14,
+            right: 14,
+            top: 12,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // 缩略图（H5 .cthumb：76×76 圆角 12）
+                let (tr, _) = ui.allocate_exact_size(egui::vec2(76.0, 76.0), Sense::hover());
+                ui.painter().rect_filled(tr, 12.0, ev_col.gamma_multiply(alpha));
+                // 简写：括号后缀优先，否则前两字
+                let mm = ev.title.trim();
+                let short = mm
+                    .rfind('（')
+                    .and_then(|i| {
+                        let tail = &mm[i + '（'.len_utf8()..];
+                        tail.strip_suffix('）').filter(|t| !t.is_empty() && t.chars().count() <= 6)
+                    })
+                    .map_or_else(
+                        || mm.chars().take(2).collect::<String>(),
+                        |t| t.to_owned(),
+                    );
+                if ev.image.is_empty() {
+                    ui.painter().text(
+                        tr.center(),
+                        Align2::CENTER_CENTER,
+                        short,
+                        FontId::proportional(18.0),
+                        Color32::WHITE.gamma_multiply(alpha),
+                    );
+                } else {
+                    let img = egui::Image::from_uri(&ev.image)
+                        .maintain_aspect_ratio(false)
+                        .fit_to_exact_size(egui::vec2(76.0, 76.0));
+                    ui.put(tr, img);
+                }
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.horizontal(|ui| {
+                        let mut t = RichText::new(ev.title.clone()).size(15.0).color(col(c.text));
+                        t = if ev.cancelled { t.weak().strikethrough() } else { t.strong() };
+                        ui.label(t);
+                        badge(ui, c, ev, st, alpha);
+                    });
+                    if !ev.subtitle.is_empty() {
+                        ui.label(RichText::new(ev.subtitle.clone()).size(12.5).color(col(c.secondary)));
+                    }
+                    ui.label(RichText::new(time_line(ev)).size(12.5).color(col(c.secondary)));
+                    let loc = if !ev.location.is_empty() {
+                        ev.location.clone()
+                    } else if ev.mode == "线上" {
+                        String::new()
+                    } else {
+                        "地点见详情".to_owned()
+                    };
+                    if !loc.is_empty() {
+                        ui.label(RichText::new(loc).size(12.5).color(col(c.secondary)));
+                    }
+                });
+            });
+        })
+        .response;
+    *open = resp.interact(Sense::click()).clicked();
+    // 系统分享：仅 macOS（Windows 无系统分享面板，tauri 版同款 not supported）
+    #[cfg(target_os = "macos")]
+    ui.horizontal(|ui| {
+        if ui.small_button("分享").clicked() {
+            let png = crate::share::share_png(ev);
+            if let Err(e) = crate::share_image(png) {
+                ui.label(RichText::new(format!("分享失败：{e}")).size(11.0).color(c.danger));
+            }
+        }
+    });
+}
+
+// ── 详情弹窗 ────────────────────────────────────────────────
+
+fn detail_modal(app: &mut App, ctx: &egui::Context) {
+    let Some(ev) = app.detail.clone() else { return };
+    if ev.title.contains("主日敬拜") {
+        app.start_worship();
+    }
+    let c = app.colors.clone();
+    let mut close = false;
+    let now = app.now_ts();
+    let over = ev.cancelled || now > ev.end;
+    let alpha = if over { 0.55 } else { 1.0 };
+    let col = |x: Color32| x.gamma_multiply(alpha);
+    // H5 shade(color,0.72)：渐变头带深端
+    let shade = |f: f32| -> Color32 {
+        let g = |v: u8| -> u8 { (v as f32 * f).min(255.0) as u8 };
+        Color32::from_rgb(g(ev.color.r()), g(ev.color.g()), g(ev.color.b()))
+    };
+    let day: u32 = calendar::key_of(ev.start)[8..].parse().unwrap_or(0);
+    let month: u32 = calendar::key_of(ev.start)[5..7].parse().unwrap_or(0);
+    let date_slash = calendar::key_of(ev.start).replace('-', "/");
+    // H5 .sheet 专属配色（弹层内整体调淡，不影响外面列表）：
+    // 暗 --surface:#332922 --accent-soft:#30261e；亮 #FFFFFF / #F8F5F0
+    let sheet_surface = if c.dark {
+        Color32::from_rgb(0x33, 0x29, 0x22)
+    } else {
+        Color32::from_rgb(0xFF, 0xFF, 0xFF)
+    };
+    let sheet_soft = if c.dark {
+        Color32::from_rgb(0x30, 0x26, 0x1E)
+    } else {
+        Color32::from_rgb(0xF8, 0xF5, 0xF0)
+    };
+    // H5 .sheetwrap：全屏遮罩 + 贴底全宽 sheet（bottom sheet，盖住 dock）
+    let mut backdrop_click = false;
+    egui::Area::new(egui::Id::new("sheet_backdrop"))
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, ctx.content_rect().size());
+            ui.set_width(screen.width());
+            ui.set_height(screen.height());
+            ui.painter()
+                .rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(18, 20, 16, 127));
+            let resp = ui.allocate_rect(screen, Sense::click());
+            if resp.clicked() {
+                backdrop_click = true;
+            }
+        });
+    let win_w = ctx.content_rect().width();
+    egui::Area::new(egui::Id::new("sheet"))
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0))
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.set_min_width(win_w); // H5：sheet 左右贴满窗口
+            ui.set_max_width(win_w);
+            // H5 .sheet：贴底全宽、上圆角 18；内容全部显式坐标绘制，免嵌套布局漂移
+            let has_img = !ev.image.is_empty();
+            let prog_parsed = if ev.title.contains("主日敬拜") {
+                app.worship
+                    .as_ref()
+                    .and_then(|m| m.get(&calendar::key_of(ev.start)))
+                    .map(|t| prog_rows(t))
+            } else {
+                None
+            };
+            let prog_h = prog_parsed.as_ref().map_or(0.0, |(_, rows)| {
+                20.0 + rows
+                    .iter()
+                    .map(|r| match r {
+                        ProgRow::Table { .. } => 30.0,
+                        ProgRow::Full { .. } => 26.0,
+                    })
+                    .sum::<f32>()
+            });
+            let sheet_h = 120.0
+                + if has_img { 356.0 } else { 0.0 }
+                + 54.0
+                + if prog_parsed.is_some() { 14.0 + prog_h } else { 0.0 }
+                + if ev.organizer.is_empty() { 0.0 } else { 48.0 }
+                + 14.0 + 44.0
+                + 20.0;
+            let w = ui.available_width();
+            let (sr, _) = ui.allocate_exact_size(egui::vec2(w, sheet_h), Sense::click());
+            let p = ui.painter().clone(); // Painter 是廉价句柄，克隆免借用冲突
+            let x0 = sr.left();
+            let crn = egui::CornerRadius { nw: 18, ne: 18, sw: 0, se: 0 };
+            p.rect_filled(sr, crn, sheet_surface);
+            p.rect_stroke(sr, crn, Stroke::new(1.0, c.card_line), StrokeKind::Inside);
+            // 单行文本：超宽按字符裁（painter 不自动省略）
+            let fit_line = |p: &egui::Painter, text: &str, size: f32, maxw: f32, color: Color32| -> String {
+                let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(size), color);
+                if g.size().x <= maxw {
+                    return text.to_owned();
+                }
+                let mut t: String = text.to_owned();
+                while !t.is_empty() {
+                    t.pop();
+                    let g2 = p.layout_no_wrap(format!("{t}…"), FontId::proportional(size), color);
+                    if g2.size().x <= maxw {
+                        return format!("{t}…");
+                    }
+                }
+                t
+            };
+            // ── hero 0..120：活动色 135° 渐变 + 白字（time_line 已含参与方式，勿重复拼） ──
+            let hero = egui::Rect::from_min_size(egui::pos2(x0, sr.top()), egui::vec2(w, 120.0));
+            {
+                let mut mesh = egui::Mesh::default();
+                let mid = Color32::from_rgb(
+                    ((ev.color.r() as u16 + shade(0.72).r() as u16) / 2) as u8,
+                    ((ev.color.g() as u16 + shade(0.72).g() as u16) / 2) as u8,
+                    ((ev.color.b() as u16 + shade(0.72).b() as u16) / 2) as u8,
+                );
+                let dark = shade(0.72);
+                let v0 = mesh.vertices.len() as u32;
+                for (pos, colr) in [
+                    (hero.left_top(), col(ev.color)),
+                    (hero.right_top(), col(mid)),
+                    (hero.left_bottom(), col(mid)),
+                    (hero.right_bottom(), col(dark)),
+                ] {
+                    mesh.colored_vertex(pos, colr);
+                }
+                mesh.add_triangle(v0, v0 + 1, v0 + 2);
+                mesh.add_triangle(v0 + 1, v0 + 3, v0 + 2);
+                p.add(egui::Shape::mesh(mesh));
+            }
+            let ix = x0 + 20.0;
+            let iw = w - 40.0;
+            // H5 .sh-meta = listTime · 地点 · modeLabel（此顺序）
+            let mut meta = time_span(&ev);
+            if !ev.location.is_empty() {
+                meta.push_str(&format!(" · {}", ev.location));
+            }
+            meta.push_str(&mode_suffix(&ev));
+            p.text(
+                egui::pos2(ix, hero.top() + 28.0),
+                Align2::LEFT_CENTER,
+                fit_line(&p, &meta, 12.0, iw, col(Color32::WHITE)),
+                FontId::proportional(12.0),
+                col(Color32::WHITE.gamma_multiply(0.92)),
+            );
+            let day_g =
+                p.layout_no_wrap(day.to_string(), FontId::proportional(36.0), col(Color32::WHITE));
+            p.text(
+                egui::pos2(ix, hero.top() + 66.0),
+                Align2::LEFT_CENTER,
+                day.to_string(),
+                FontId::proportional(36.0),
+                col(Color32::WHITE),
+            );
+            p.text(
+                egui::pos2(ix + day_g.size().x + 10.0, hero.top() + 68.0),
+                Align2::LEFT_CENTER,
+                fit_line(&p, &ev.title, 18.0, iw - day_g.size().x - 10.0, col(Color32::WHITE)),
+                FontId::proportional(18.0),
+                col(Color32::WHITE),
+            );
+            let sub = if ev.subtitle.is_empty() {
+                format!("{}月", month)
+            } else {
+                format!("{}月 · {}", month, ev.subtitle)
+            };
+            p.text(
+                egui::pos2(ix, hero.top() + 104.0),
+                Align2::LEFT_CENTER,
+                fit_line(&p, &sub, 12.0, iw, col(Color32::WHITE)),
+                FontId::proportional(12.0),
+                col(Color32::WHITE.gamma_multiply(0.85)),
+            );
+            // ── 活动图（.sh-img：40vh 高度内按比例缩放居中） ──
+            let mut y = hero.bottom();
+            if has_img {
+                let ir = egui::Rect::from_min_size(egui::pos2(x0, y + 2.0), egui::vec2(w, 340.0));
+                let img = egui::Image::from_uri(&ev.image)
+                    .maintain_aspect_ratio(true)
+                    .fit_to_exact_size(egui::vec2(w, 340.0));
+                ui.put(ir, img);
+                y = ir.bottom() + 16.0;
+            }
+            // ── 时间 / 地点双卡（.sh-cards：accent-soft 圆角 10） ──
+            let chip_w = (w - 50.0) / 2.0;
+            let chip_y = y + 4.0;
+            let chips = [
+                (
+                    "⏱ 时间".to_owned(),
+                    format!("{} {}", date_slash, time_span(&ev)), // H5 时间卡不含方式
+                    None,
+                ),
+                (
+                    "📍 地点".to_owned(),
+                    if ev.location.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        ev.location.clone()
+                    },
+                    if ev.location.is_empty() {
+                        None
+                    } else {
+                        Some(format!("https://maps.google.com/?q={}", &ev.location))
+                    },
+                ),
+            ];
+            for (i, (k, v, url)) in chips.iter().enumerate() {
+                let cx = x0 + 20.0 + i as f32 * (chip_w + 10.0);
+                let cr = egui::Rect::from_min_size(egui::pos2(cx, chip_y), egui::vec2(chip_w, 54.0));
+                p.rect_filled(cr, 10.0, col(sheet_soft));
+                p.text(
+                    egui::pos2(cx + 12.0, cr.top() + 10.0),
+                    Align2::LEFT_TOP,
+                    k.clone(),
+                    FontId::proportional(12.0),
+                    col(c.secondary),
+                );
+                let vt = fit_line(&p, v, 13.0, chip_w - 24.0, col(c.text));
+                let vp = egui::pos2(cx + 12.0, cr.top() + 28.0);
+                if let Some(u) = url {
+                    p.text(vp, Align2::LEFT_TOP, vt.clone(), FontId::proportional(13.0), col(c.text));
+                    let g = p.layout_no_wrap(vt, FontId::proportional(13.0), col(c.text));
+                    p.hline(vp.x..=vp.x + g.size().x, vp.y + 10.0, (1.0, col(c.text)));
+                    let l = ui
+                        .interact(cr, egui::Id::new(("chip", i)), Sense::click());
+                    if l.clicked() {
+                        open_url(u);
+                    }
+                } else {
+                    p.text(vp, Align2::LEFT_TOP, vt, FontId::proportional(13.0), col(c.text));
+                }
+            }
+            let mut y2 = chip_y + 54.0;
+            // ── 节目单（.prog 首行 accent + .progt 三列表格）──
+            if let Some((first, rows)) = &prog_parsed {
+                y2 += 12.0;
+                let pr = egui::Rect::from_min_size(
+                    egui::pos2(x0 + 20.0, y2),
+                    egui::vec2(w - 40.0, prog_h),
+                );
+                p.rect_filled(pr, 10.0, col(sheet_soft));
+                let mut yy = pr.top() + 10.0;
+                // 首行讲道人（.prog b：accent 加粗）
+                p.text(
+                    egui::pos2(pr.left() + 12.0, yy + 13.0),
+                    Align2::LEFT_CENTER,
+                    fit_line(&p, &**first, 13.5, w - 64.0, col(c.accent)),
+                    FontId::proportional(13.5),
+                    col(c.accent),
+                );
+                yy += 26.0;
+                for r in rows.iter() {
+                    match r {
+                        ProgRow::Table { t, item, who } => {
+                            p.hline(
+                                (pr.left() + 8.0)..=(pr.right() - 8.0),
+                                yy,
+                                (1.0, col(c.outline)),
+                            );
+                            p.text(
+                                egui::pos2(pr.left() + 12.0, yy + 15.0),
+                                Align2::LEFT_CENTER,
+                                fit_line(&p, &**t, 13.0, 62.0, col(c.secondary)),
+                                FontId::proportional(13.0),
+                                col(c.secondary),
+                            );
+                            p.text(
+                                egui::pos2(pr.left() + 82.0, yy + 15.0),
+                                Align2::LEFT_CENTER,
+                                fit_line(&p, &**item, 13.0, 88.0, col(c.text)),
+                                FontId::proportional(13.0),
+                                col(c.text),
+                            );
+                            p.text(
+                                egui::pos2(pr.left() + 178.0, yy + 15.0),
+                                Align2::LEFT_CENTER,
+                                fit_line(&p, &**who, 13.0, pr.width() - 178.0, col(c.text)),
+                                FontId::proportional(13.0),
+                                col(c.text),
+                            );
+                            yy += 30.0;
+                        }
+                        ProgRow::Full { txt, hi, muted, ind } => {
+                            let xx = pr.left() + 12.0 + if *ind { 16.0 } else { 0.0 };
+                            let colr = if *hi {
+                                col(c.accent)
+                            } else if *muted {
+                                col(c.secondary)
+                            } else {
+                                col(c.text)
+                            };
+                            p.text(
+                                egui::pos2(xx, yy + 13.0),
+                                Align2::LEFT_CENTER,
+                                fit_line(&p, &**txt, 13.5, pr.right() - xx - 12.0, colr),
+                                FontId::proportional(13.5),
+                                colr,
+                            );
+                            yy += 26.0;
+                        }
+                    }
+                }
+                y2 += prog_h;
+            }
+            // ── 组织者 ──
+            if !ev.organizer.is_empty() {
+                y2 += 14.0;
+                p.text(
+                    egui::pos2(x0 + 20.0, y2),
+                    Align2::LEFT_TOP,
+                    "组织者",
+                    FontId::proportional(12.0),
+                    col(c.secondary),
+                );
+                p.text(
+                    egui::pos2(x0 + 20.0, y2 + 18.0),
+                    Align2::LEFT_TOP,
+                    fit_line(&p, &ev.organizer, 13.0, w - 40.0, col(c.text)),
+                    FontId::proportional(13.0),
+                    col(c.text),
+                );
+            }
+            // ── btnrow：添加到日历（H5 .cta；桌面路径=生成 .ics 交给系统）──
+            y2 += 14.0;
+            let br_ = egui::Rect::from_min_size(egui::pos2(x0 + 20.0, y2), egui::vec2(w - 40.0, 44.0));
+            let bresp = ui.interact(br_, egui::Id::new("addcal"), Sense::click());
+            p.rect_filled(br_, 8.0, if over { col(c.accent.gamma_multiply(0.4)) } else { col(c.accent) });
+            p.text(
+                br_.center(),
+                Align2::CENTER_CENTER,
+                "添加到日历",
+                FontId::proportional(14.0),
+                col(Color32::WHITE),
+            );
+            if bresp.clicked() && !over {
+                let ics = build_ics(&ev);
+                let path = std::env::temp_dir().join("alcbc-event.ics");
+                let _ = std::fs::write(&path, ics);
+                open_url(&path.to_string_lossy());
+            }
+            // H5 .sclose：✕ 圆钮叠在 sheet 右上角
+            let xr = egui::Rect::from_center_size(
+                egui::pos2(sr.right() - 12.0 - 17.0, sr.top() + 10.0 + 17.0),
+                egui::vec2(34.0, 34.0),
+            );
+            let xresp = ui.interact(xr, egui::Id::new("sclose"), Sense::click());
+            p.circle_filled(xr.center(), 17.0, Color32::from_black_alpha(82));
+            p.text(
+                xr.center(),
+                Align2::CENTER_CENTER,
+                "✕",
+                FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+            if xresp.clicked() {
+                close = true;
+            }
+        });
+    // H5 关闭路径：✕ 钮 / 点遮罩 / Esc
+    if close
+        || backdrop_click
+        || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+    {
+        app.detail = None;
+    }
+}
+
+// ── 月份进度条（基准截图 1 底部）───────────────────────────
+
+fn mprog(app: &App, ui: &mut egui::Ui) {
+    let c = app.colors.clone();
+    let pre = calendar::month_prefix(app.y, app.m);
+    let now = app.now_ts();
+    let mut tot = 0usize;
+    let mut done = 0usize;
+    let mut live = 0usize;
+    if let Some(v) = &app.events {
+        for e in v.iter() {
+            if calendar::key_of(e.start).starts_with(&pre) {
+                tot += 1;
+                if now > e.end {
+                    done += 1;
+                } else if now >= e.start {
+                    live += 1;
+                }
+            }
+        }
+    }
+    if tot == 0 {
+        return;
+    }
+    let pct = (done * 100 / tot) as f32;
+    ui.add_space(34.0); // H5 .sp-tip:bottom 100%+8px——气泡 26px + 净空 8px
+    // 轨道（H5 .sp-track: 12px 高 radius 6）+ 气泡（48×26 radius 4）
+    let track_w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(track_w, 12.0), Sense::hover());
+    ui.painter().rect_filled(rect, 6.0, c.outline);
+    let fill_w = (track_w * pct / 100.0).max(8.0);
+    ui.painter().rect_filled(
+        egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, 12.0)),
+        6.0,
+        c.accent,
+    );
+    // 气泡（贴边钳制：≤5% 贴左缘、≥95% 贴右缘，中间按中心）
+    let bubble = format!("{}%", pct as i32);
+    let bw = 48.0;
+    let cx = if pct >= 95.0 {
+        rect.right() - bw / 2.0
+    } else if pct <= 5.0 {
+        rect.left() + bw / 2.0
+    } else {
+        rect.left() + fill_w
+    };
+    let brect = egui::Rect::from_center_size(
+        egui::pos2(cx, rect.top() - 8.0 - 13.0),
+        egui::vec2(bw, 26.0),
+    );
+    ui.painter().rect_filled(brect, 5.0, c.accent);
+    ui.painter().text(
+        brect.center(),
+        Align2::CENTER_CENTER,
+        bubble,
+        FontId::proportional(11.0),
+        c.on_accent,
+    );
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("已结束: ").size(12.0).color(c.secondary));
+        ui.label(RichText::new(done.to_string()).strong().size(12.0).color(c.accent));
+        if live > 0 {
+            ui.label(RichText::new(format!(" · 进行中: ")).size(12.0).color(c.secondary));
+            ui.label(RichText::new(live.to_string()).strong().size(12.0).color(c.accent));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(tot.to_string()).strong().size(12.0).color(c.accent));
+            ui.label(RichText::new("本月: ").size(12.0).color(c.secondary));
+        });
+    });
+}
+
+// ── 导航 ────────────────────────────────────────────────────
+
+fn step_month(app: &mut App, delta: i32) {
+    let mut y = app.y;
+    let mut m = i32::try_from(app.m).unwrap_or(1) + delta;
+    if m < 1 {
+        m = 12;
+        y -= 1;
+    }
+    if m > 12 {
+        m = 1;
+        y += 1;
+    }
+    app.y = y;
+    app.m = m as u32;
+    app.resel();
+}
+
+fn jump_to_key(app: &mut App, key: &str) {
+    let y: i64 = key[0..4].parse().unwrap_or(2026);
+    let m: u32 = key[5..7].parse().unwrap_or(1);
+    app.y = y;
+    app.m = m;
+    app.sel = Some(key.to_owned());
+}
+
+// ── 节目单解析（H5 progRows 同款）───────────────────────────
+
+#[derive(Clone, Debug)]
+enum ProgRow {
+    /// 表格行：时间 | 事项 | 人员
+    Table { t: String, item: String, who: String },
+    /// 整行：cls = hi(accent) / muted(圣餐) / ink(正文)；ind = 缩进 16px
+    Full { txt: String, hi: bool, muted: bool, ind: bool },
+}
+
+/// H5 progRows：首行=讲道人；「事项 时间 · 角色 人员」拆表；场地及预备拆条缩进；
+/// 题目行 accent；圣餐行 muted。
+fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
+    let mut lines = prog.lines();
+    let first = lines.next().unwrap_or_default().to_owned();
+    let mut rows = Vec::new();
+    for raw in lines {
+        let ln = raw.trim();
+        if ln.is_empty() {
+            continue;
+        }
+        // 找「H:MM - H:MM」时间段（支持 - 与 –）
+        let b = ln.as_bytes();
+        let mut span: Option<(usize, usize)> = None;
+        for i in 0..b.len().saturating_sub(4) {
+            if b[i].is_ascii_digit() && b[i + 1] == b':' && b[i + 2].is_ascii_digit() && b[i + 3].is_ascii_digit() {
+                // 已命中 h:mm，向后找分隔与第二个时间
+                let mut j = i + 4;
+                while j < b.len() && (b[j] == b' ' || b[j] == b'-') {
+                    j += 1;
+                }
+                if j >= b.len() + 1 && j >= 5 {
+                    let s2 = &ln[j..];
+                    let bd = s2.as_bytes();
+                    if bd.first().map_or(false, |c| c.is_ascii_digit())
+                        && bd.get(1) == Some(&b':')
+                        && bd.get(2).map_or(false, |c| c.is_ascii_digit())
+                        && bd.get(3).map_or(false, |c| c.is_ascii_digit())
+                    {
+                        span = Some((i, j + 5));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some((s, e)) = span {
+            let t = ln[s..e].trim().to_owned();
+            let item = ln[..s].trim().to_owned();
+            let rest = ln[e..].trim();
+            let parts: Vec<&str> = if rest.is_empty() {
+                vec![""]
+            } else {
+                rest.split('·').collect()
+            };
+            for px in parts {
+                let px = px.trim();
+                if px.is_empty() {
+                    rows.push(ProgRow::Table {
+                        t: t.clone(),
+                        item: item.clone(),
+                        who: String::new(),
+                    });
+                    continue;
+                }
+                // 只认已知角色词，避免人名被拆
+                let role = ["带领", "读经", "讲员", "主讲"]
+                    .iter()
+                    .find(|r| {
+                        px.starts_with(**r)
+                            && px[r.len()..]
+                                .chars()
+                                .next()
+                                .map_or(false, |c| c == ' ')
+                    })
+                    .copied();
+                if let Some(r) = role {
+                    rows.push(ProgRow::Table {
+                        t: t.clone(),
+                        item: r.to_owned(),
+                        who: px[r.len()..].trim().to_owned(),
+                    });
+                } else {
+                    rows.push(ProgRow::Table {
+                        t: t.clone(),
+                        item: item.clone(),
+                        who: px.to_owned(),
+                    });
+                }
+            }
+        } else if let Some(prep) = ln.strip_prefix("场地及预备：").or(ln.strip_prefix("场地及预备:")) {
+            rows.push(ProgRow::Full {
+                txt: "场地及预备：".to_owned(),
+                hi: false,
+                muted: false,
+                ind: false,
+            });
+            for px in prep.split('·') {
+                let px = px.trim();
+                if !px.is_empty() {
+                    rows.push(ProgRow::Full {
+                        txt: px.to_owned(),
+                        hi: false,
+                        muted: false,
+                        ind: true,
+                    });
+                }
+            }
+        } else if ln.starts_with("题目") {
+            rows.push(ProgRow::Full {
+                txt: ln.to_owned(),
+                hi: true,
+                muted: false,
+                ind: false,
+            });
+        } else {
+            rows.push(ProgRow::Full {
+                txt: ln.to_owned(),
+                hi: false,
+                muted: ln.contains("圣餐"),
+                ind: false,
+            });
+        }
+    }
+    (first, rows)
+}
+
+/// H5 buildICS 桌面等价：生成 .ics 文本（UTC 时间戳 → UTC DTSTART/DTEND）
+fn build_ics(ev: &Event) -> String {
+    let utc = |ts: i64| -> String {
+        let days = ts.div_euclid(86_400);
+        let secs = ts.rem_euclid(86_400);
+        let (y, m, d) = crate::calendar::civil_from_days(days);
+        format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+            y,
+            m,
+            d,
+            secs / 3600,
+            secs % 3600 / 60,
+            secs % 60
+        )
+    };
+    format!(
+        "BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//ALCBC//H5//CN
+BEGIN:VEVENT
+UID:alcbc-{}@abundantlifecbc.org
+DTSTAMP:{}
+DTSTART:{}
+DTEND:{}
+SUMMARY:{}
+LOCATION:{}
+END:VEVENT
+END:VCALENDAR
+",
+        ev.id,
+        utc(app_now_for_ics()),
+        utc(ev.start),
+        utc(ev.end),
+        ev.title.replace('\n', " "),
+        ev.location.replace('\n', " ")
+    )
+}
+
+fn app_now_for_ics() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}

@@ -1,0 +1,24 @@
+name: Windows build
+
+# 对齐 alcbc-tauri 的 NSIS 打包目标：release exe → NSIS 安装器
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Build NSIS installer
+        shell: cmd
+        run: |
+          choco install nsis -y --no-progress
+          makensis /DAPP_EXE=target\release\alcbc-h5-rs.exe /DOUT_FILE=丰盛教会动态-Setup.exe packaging\windows\installer.nsi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows-setup
+          path: 丰盛教会动态-Setup.exe
