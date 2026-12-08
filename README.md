@@ -14,6 +14,19 @@
 - **主题三档**：跟随系统 / 亮 / 暗，调色板与 H5 `:root` 变量逐值一致
 - **时区**：卡尔加里固定 UTC-6（2026-11 起不切冬令时），Hinnant 民用历算法
 
+## 技术栈
+
+| 类别 | 技术 |
+|---|---|
+| 语言 | Rust（edition 2024，MSRV 1.98） |
+| GUI | eframe / egui 0.38（即时模式，GPU 渲染，无 WebView） |
+| 图片 | egui_extras（http/file loader）+ image 0.25（png/jpeg/webp） |
+| 音频 | fastframe-audio（输出）+ symphonia 0.5（MP3 流式解码）+ SPSC Ring |
+| 主题 | fastframe-theme（H5 `:root` 调色板解析） |
+| HTTP | ureq 3（直连 → 本地代理回落，全局超时） |
+| 序列化 | serde_json（宽松解析，坏记录逐场跳过） |
+| 打包 | winresource（exe 图标）+ NSIS 安装器 + GitHub Actions（Win/macOS） |
+
 ## 构建
 
 ```bash
