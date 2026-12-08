@@ -353,6 +353,8 @@ fn run_gui(opts: cli::GuiOpts) -> eframe::Result<()> {
             .with_title("丰盛教会动态")
             .with_inner_size([420.0, 900.0])
             .with_resizable(false)
+            .with_minimize_button(false)
+            .with_maximize_button(false) // 只保留关闭按钮（对齐手机竖窗形态）
             .with_icon(window_icon().unwrap_or_else(|| {
                 // 兜底 1×1 透明图标，绝不因图标缺席 panic
                 egui::IconData {
