@@ -1603,14 +1603,28 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     })
                     .sum::<f32>()
             });
+            let w = ui.available_width();
+            let org_h = if ev.organizer.is_empty() {
+                0.0
+            } else {
+                let has_row =
+                    ev.organizer.replace(' ', "") == "丰盛华人浸信会" || !ev.organizer_desc.is_empty();
+                let desc_lines = if ev.organizer_desc.is_empty() {
+                    0
+                } else {
+                    let per = ((w - 40.0 - 24.0 - 44.0 - 12.0) / 13.0) as usize;
+                    (ev.organizer_desc.chars().count() + per - 1) / per.max(1)
+                };
+                let row_h = if has_row { 44.0f32.max(desc_lines as f32 * 20.0) } else { 0.0 };
+                14.0 + 24.0 + 20.0 + if has_row { 6.0 + row_h } else { 0.0 }
+            };
             let sheet_h = 120.0
                 + if has_img { 356.0 } else { 0.0 }
                 + 54.0
                 + if prog_parsed.is_some() { 14.0 + prog_h } else { 0.0 }
-                + if ev.organizer.is_empty() { 0.0 } else { 48.0 }
+                + org_h
                 + 14.0 + 44.0
                 + 20.0;
-            let w = ui.available_width();
             let (sr, _) = ui.allocate_exact_size(egui::vec2(w, sheet_h), Sense::click());
             let p = ui.painter().clone(); // Painter 是廉价句柄，克隆免借用冲突
             let x0 = sr.left();
@@ -1831,35 +1845,97 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 }
                 y2 += prog_h;
             }
-            // ── 组织者 ──
+            // ── 组织者（H5 .sh-org：accent-soft 卡 + 名称行 + 44px 圆角 logo + 描述）──
             if !ev.organizer.is_empty() {
                 y2 += 14.0;
-                p.text(
+                // ORG_SEED 同款：组织者名 → logo（去空格匹配）
+                let logo_uri = if ev.organizer.replace(' ', "") == "丰盛华人浸信会" {
+                    Some(format!(
+                        "file:///{}/icons/logo.png",
+                        env!("CARGO_MANIFEST_DIR").replace('\\', "/")
+                    ))
+                } else {
+                    None
+                };
+                let has_row = logo_uri.is_some() || !ev.organizer_desc.is_empty();
+                let desc_lines = if ev.organizer_desc.is_empty() {
+                    0
+                } else {
+                    // 12.5px 描述按宽度估行数（中文≈13px/字符）
+                    let per = ((w - 40.0 - 24.0 - 44.0 - 12.0) / 13.0) as usize;
+                    (ev.organizer_desc.chars().count() + per - 1).max(1) / per.max(1)
+                };
+                let row_h = if has_row { 44.0f32.max(desc_lines as f32 * 20.0) } else { 0.0 };
+                let org_card_h = 24.0 + 20.0 + if has_row { 6.0 + row_h } else { 0.0 };
+                let or = egui::Rect::from_min_size(
                     egui::pos2(x0 + 20.0, y2),
+                    egui::vec2(w - 40.0, org_card_h),
+                );
+                p.rect_filled(or, 10.0, col(sheet_soft));
+                p.text(
+                    egui::pos2(or.left() + 12.0, or.top() + 12.0),
                     Align2::LEFT_TOP,
                     "组织者",
-                    FontId::proportional(12.0),
-                    col(c.secondary),
-                );
-                p.text(
-                    egui::pos2(x0 + 20.0, y2 + 18.0),
-                    Align2::LEFT_TOP,
-                    fit_line(&p, &ev.organizer, 13.0, w - 40.0, col(c.text)),
-                    FontId::proportional(13.0),
+                    FontId::proportional(14.0),
                     col(c.text),
                 );
-                y2 += 34.0; // 块高 48 = 14 顶距 + 34（标签+名字），与 sheet_h 预算一致
+                if has_row {
+                    let row_y = or.top() + 38.0;
+                    if let Some(uri) = &logo_uri {
+                        let logo_ir = egui::Rect::from_min_size(
+                            egui::pos2(or.left() + 12.0, row_y),
+                            egui::vec2(44.0, 44.0),
+                        );
+                        let img = egui::Image::from_uri(uri)
+                            .maintain_aspect_ratio(true)
+                            .fit_to_exact_size(egui::vec2(44.0, 44.0));
+                        ui.put(logo_ir, img);
+                    }
+                    if !ev.organizer_desc.is_empty() {
+                        let dx = or.left() + 12.0 + if logo_uri.is_some() { 56.0 } else { 0.0 };
+                        // 简易折行：按估行数逐行绘制
+                        let mut rest = ev.organizer_desc.as_str();
+                        let mut ly = row_y;
+                        let max_chars = ((or.right() - 12.0 - dx) / 13.0) as usize;
+                        while !rest.is_empty() && ly < or.bottom() - 8.0 {
+                            let take = max_chars.min(rest.chars().count());
+                            let mut cut = take;
+                            let line: String = rest.chars().take(cut).collect();
+                            let line = line.to_owned();
+                            p.text(
+                                egui::pos2(dx, ly),
+                                Align2::LEFT_TOP,
+                                line,
+                                FontId::proportional(12.5),
+                                col(c.secondary),
+                            );
+                            let used: usize = rest.chars().take(cut).count();
+                            rest = &rest[rest
+                                .char_indices()
+                                .nth(used)
+                                .map(|(i, _)| i)
+                                .unwrap_or(rest.len())..];
+                            ly += 20.0;
+                        }
+                    }
+                }
+                y2 += org_card_h;
             }
-            // ── btnrow：添加到日历（H5 .cta；桌面路径=生成 .ics 交给系统）──
+            // ── btnrow（H5 .btnrow：两列药丸网格——添加到日历 accent ｜ 分享活动软底）──
             y2 += 14.0;
-            let br_ = egui::Rect::from_min_size(egui::pos2(x0 + 20.0, y2), egui::vec2(w - 40.0, 44.0));
+            let bw2 = (w - 40.0 - 10.0) / 2.0;
+            let br_ = egui::Rect::from_min_size(egui::pos2(x0 + 20.0, y2), egui::vec2(bw2, 44.0));
             let bresp = ui.interact(br_, egui::Id::new("addcal"), Sense::click());
-            p.rect_filled(br_, 8.0, if over { col(c.accent.gamma_multiply(0.4)) } else { col(c.accent) });
+            p.rect_filled(
+                br_,
+                12.0,
+                if over { col(c.accent.gamma_multiply(0.4)) } else { col(c.accent) },
+            );
             p.text(
                 br_.center(),
                 Align2::CENTER_CENTER,
-                "添加到日历",
-                FontId::proportional(14.0),
+                "📅 添加到日历",
+                FontId::proportional(13.5),
                 col(Color32::WHITE),
             );
             if bresp.clicked() && !over {
@@ -1867,6 +1943,60 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 let path = std::env::temp_dir().join("alcbc-event.ics");
                 let _ = std::fs::write(&path, ics);
                 open_url(&path.to_string_lossy());
+            }
+            // 分享活动：桌面兜底 = 复制深链到剪贴板（H5 桌面路径同款；按钮文字反馈 2.6s）
+            let sr_ = egui::Rect::from_min_size(
+                egui::pos2(x0 + 20.0 + bw2 + 10.0, y2),
+                egui::vec2(bw2, 44.0),
+            );
+            let sresp = ui.interact(sr_, egui::Id::new("sharebtn"), Sense::click());
+            let shared = (app.now_ts() as f64) < app.share_msg_until;
+            p.rect_filled(sr_, 12.0, col(sheet_soft));
+            let share_label = if shared { "✓ 链接已复制" } else { "分享活动" };
+            let tg = p.layout_no_wrap(
+                share_label.to_owned(),
+                FontId::proportional(13.5),
+                Color32::WHITE,
+            );
+            let icon_w = if shared { 0.0 } else { 16.0 };
+            let sx = sr_.center().x - (icon_w + 6.0 + tg.size().x) / 2.0;
+            let yc = sr_.center().y;
+            if !shared {
+                // share-nodes 图标（24 viewBox：三圆 r2.9 + 两连线，×0.667）
+                let sc = 16.0 / 24.0;
+                let pt = |vx: f32, vy: f32| egui::pos2(sx + vx * sc, yc + (vy - 12.0) * sc);
+                for (cx2, cy2) in [(6.2f32, 12.0), (17.4, 5.6), (17.4, 18.4)] {
+                    p.circle_stroke(pt(cx2, cy2), 2.9 * sc, Stroke::new(1.6, col(c.text)));
+                }
+                p.line_segment([pt(8.9, 10.6), pt(14.7, 7.2)], Stroke::new(1.6, col(c.text)));
+                p.line_segment([pt(8.9, 13.4), pt(14.7, 16.8)], Stroke::new(1.6, col(c.text)));
+            }
+            p.text(
+                egui::pos2(sx + icon_w + 6.0 + tg.size().x / 2.0, yc),
+                Align2::CENTER_CENTER,
+                share_label,
+                FontId::proportional(13.5),
+                col(if shared { c.accent } else { c.text }),
+            );
+            if sresp.clicked() {
+                let url = format!("https://cal.livemessenger.win/?ev={}", ev.id);
+                let f = std::env::temp_dir().join("alcbc-clip.txt");
+                if std::fs::write(&f, &url).is_ok() {
+                    let st = std::process::Command::new("powershell")
+                        .args([
+                            "-NoProfile",
+                            "-Command",
+                            &format!(
+                                "Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 '{}')",
+                                f.display()
+                            ),
+                        ])
+                        .status();
+                    let _ = std::fs::remove_file(&f);
+                    if matches!(st, Ok(s) if s.success()) {
+                        app.share_msg_until = app.now_ts() as f64 + 2.6;
+                    }
+                }
             }
             // H5 .sclose：✕ 圆钮叠在 sheet 右上角
             let xr = egui::Rect::from_center_size(

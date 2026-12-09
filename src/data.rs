@@ -20,6 +20,7 @@ pub struct Event {
     pub color: Color32,
     pub location: String,
     pub organizer: String,
+    pub organizer_desc: String,
     pub mode: String, // "" / 线上 / 线下 / 线下/线上
     pub cancelled: bool,
     pub hide_endtime: bool,
@@ -356,6 +357,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                     .unwrap_or_default()
                     .trim()
                     .to_owned(),
+                organizer_desc: strip_html(
+                    e.get("organizer_desc").and_then(serde_json::Value::as_str).unwrap_or_default(),
+                ),
                 mode: mode.to_owned(),
                 cancelled: cx_all || ri_cancelled,
                 hide_endtime,
@@ -377,6 +381,21 @@ fn num_i64(v: Option<&serde_json::Value>) -> Option<i64> {
         serde_json::Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
+}
+
+/// H5 stripHtml 同款：剥标签（实体罕见，不解码也不影响阅读）
+fn strip_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// 添加到日历：事件 → RFC5545 ICS 文本（服务层函数，GUI「添加到日历」与 CLI export-ics 共用）

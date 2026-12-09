@@ -57,6 +57,8 @@ pub struct App {
     pending_play: Option<String>,
     /// CLI --date 注入的选中日期不被 resel() 覆盖
     skip_resel: bool,
+    /// 分享反馈：「✓ 链接已复制…」显示到该时间戳为止
+    pub share_msg_until: f64,
     fonts_done: bool,
 }
 
@@ -98,6 +100,7 @@ impl App {
             pending_open: opts.open_event,
             pending_play: opts.play,
             skip_resel,
+            share_msg_until: 0.0,
             fonts_done: false,
         };
         app.start_events();
