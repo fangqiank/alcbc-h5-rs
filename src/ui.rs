@@ -616,7 +616,6 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
-        mprog(app, ui);
     });
 }
 
