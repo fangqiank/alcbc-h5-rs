@@ -1733,20 +1733,38 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 FontId::proportional(12.0),
                 col(Color32::WHITE.gamma_multiply(0.92)),
             );
-            let day_g =
-                p.layout_no_wrap(day.to_string(), FontId::proportional(36.0), col(Color32::WHITE));
+            // 标题用雅黑族（main.rs 注册；缺雅黑的机器回落 cjk）
+            let yf = |s: f32| FontId::new(s, egui::FontFamily::Name("yahei".into()));
+            let day_g = p.layout_no_wrap(day.to_string(), yf(36.0), col(Color32::WHITE));
             p.text(
                 egui::pos2(ix, hero.top() + 66.0),
                 Align2::LEFT_CENTER,
                 day.to_string(),
-                FontId::proportional(36.0),
+                yf(36.0),
                 col(Color32::WHITE),
             );
+            let mut title_t = ev.title.clone();
+            {
+                let maxw = iw - day_g.size().x - 10.0;
+                if p.layout_no_wrap(title_t.clone(), yf(18.0), col(Color32::WHITE)).size().x > maxw {
+                    while !title_t.is_empty() {
+                        title_t.pop();
+                        if p
+                            .layout_no_wrap(format!("{title_t}…"), yf(18.0), col(Color32::WHITE))
+                            .size()
+                            .x
+                            <= maxw
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
             p.text(
                 egui::pos2(ix + day_g.size().x + 10.0, hero.top() + 68.0),
                 Align2::LEFT_CENTER,
-                fit_line(&p, &ev.title, 18.0, iw - day_g.size().x - 10.0, col(Color32::WHITE)),
-                FontId::proportional(18.0),
+                title_t,
+                yf(18.0),
                 col(Color32::WHITE),
             );
             let sub = if ev.subtitle.is_empty() {

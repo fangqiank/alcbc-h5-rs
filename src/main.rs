@@ -246,6 +246,22 @@ impl App {
                 if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
                     fam.push("cjk".to_owned());
                 }
+                // 标题字体族「yahei」：微软雅黑（详情卡标题用）；缺席时族内只有 cjk 兜底
+                let has_yahei = std::fs::read(r"C:\Windows\Fonts\msyh.ttc").ok();
+                if let Some(b) = has_yahei {
+                    fonts.font_data.insert(
+                        "yahei".to_owned(),
+                        std::sync::Arc::new(egui::FontData::from_owned(b)),
+                    );
+                }
+                let yahei_fam = if fonts.font_data.contains_key("yahei") {
+                    vec!["yahei".to_owned(), "cjk".to_owned()]
+                } else {
+                    vec!["cjk".to_owned()]
+                };
+                fonts
+                    .families
+                    .insert(egui::FontFamily::Name("yahei".into()), yahei_fam);
                 ctx.set_fonts(fonts);
                 return;
             }
