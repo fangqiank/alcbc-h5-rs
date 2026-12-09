@@ -6,8 +6,7 @@ mod calendar;
 mod cli;
 mod data;
 mod imgloader;
-#[cfg(target_os = "macos")] // 分享卡生成只为 macOS 分享面板服务
-mod share;
+mod share; // 分享卡 PNG 生成（macOS 分享面板 / Windows 剪贴板共用）
 mod theme;
 mod ui;
 
@@ -57,8 +56,14 @@ pub struct App {
     pending_play: Option<String>,
     /// CLI --date 注入的选中日期不被 resel() 覆盖
     skip_resel: bool,
-    /// 分享反馈：「✓ 链接已复制…」显示到该时间戳为止
+    /// 分享反馈：文案显示到该时间戳为止
     pub share_msg_until: f64,
+    /// 分享反馈正/误（✓ 已复制 / ✗ 失败）
+    pub share_ok: bool,
+    /// 分享卡生成中（后台线程拉海报/画图/进剪贴板）
+    pub share_working: bool,
+    share_tx: Sender<Result<(), String>>,
+    share_rx: Receiver<Result<(), String>>,
     fonts_done: bool,
 }
 
@@ -80,6 +85,7 @@ impl App {
             ),
         };
         let (tx, rx) = mpsc::channel();
+        let (share_tx, share_rx) = mpsc::channel();
         let mut app = Self {
             tx: tx.clone(),
             rx,
@@ -101,6 +107,10 @@ impl App {
             pending_play: opts.play,
             skip_resel,
             share_msg_until: 0.0,
+            share_ok: true,
+            share_working: false,
+            share_tx,
+            share_rx,
             fonts_done: false,
         };
         app.start_events();
@@ -155,6 +165,12 @@ impl App {
     }
 
     fn poll(&mut self) {
+        // 分享卡后台生成结果（独立通道）
+        while let Ok(r) = self.share_rx.try_recv() {
+            self.share_working = false;
+            self.share_ok = r.is_ok();
+            self.share_msg_until = Self::now_ts_static() as f64 + 2.6;
+        }
         loop {
             match self.rx.try_recv() {
                 Ok(FetchMsg::Events(Ok(v))) => {
@@ -194,7 +210,10 @@ impl App {
                     }
                 }
                 Ok(FetchMsg::Sermons(Err(e))) => self.sermons_error = Some(e),
-                Ok(FetchMsg::Worship(Ok(m))) => self.worship = Some(m),
+                Ok(FetchMsg::Worship(Ok(m))) => {
+                    crate::share::set_worship(m.clone());
+                    self.worship = Some(m);
+                }
                 Ok(FetchMsg::Worship(Err(_))) => {} // 节目单取不到就不显示，不影响其他
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => break,

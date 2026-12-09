@@ -72,7 +72,7 @@ fn header(ui: &mut egui::Ui, c: &crate::theme::Colors, text: &str) {
 }
 
 /// 时间段文本（不含参与方式；H5 listTime）
-fn time_span(ev: &Event) -> String {
+pub(crate) fn time_span(ev: &Event) -> String {
     let same_day = calendar::key_of(ev.start) == calendar::key_of(ev.end);
     if same_day && !ev.hide_endtime {
         format!(
@@ -96,7 +96,7 @@ fn time_span(ev: &Event) -> String {
 }
 
 /// 参与方式后缀（H5 modeLabel：线下是常态不标）
-fn mode_suffix(ev: &Event) -> String {
+pub(crate) fn mode_suffix(ev: &Event) -> String {
     if ev.mode.is_empty() || ev.mode == "线下" {
         String::new()
     } else {
@@ -1950,15 +1950,21 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 egui::vec2(bw2, 44.0),
             );
             let sresp = ui.interact(sr_, egui::Id::new("sharebtn"), Sense::click());
-            let shared = (app.now_ts() as f64) < app.share_msg_until;
+            let shared = (app.now_ts() as f64) < app.share_msg_until || app.share_working;
             p.rect_filled(sr_, 12.0, col(sheet_soft));
-            let share_label = if shared { "✓ 链接已复制" } else { "分享活动" };
+            let share_label = if app.share_working {
+                "生成中…"
+            } else if shared {
+                if app.share_ok { "✓ 已复制，去微信粘贴" } else { "✗ 复制失败" }
+            } else {
+                "分享活动"
+            };
             let tg = p.layout_no_wrap(
                 share_label.to_owned(),
                 FontId::proportional(13.5),
                 Color32::WHITE,
             );
-            let icon_w = if shared { 0.0 } else { 16.0 };
+            let icon_w = if shared || app.share_working { 0.0 } else { 16.0 };
             let sx = sr_.center().x - (icon_w + 6.0 + tg.size().x) / 2.0;
             let yc = sr_.center().y;
             if !shared {
@@ -1976,27 +1982,16 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 Align2::CENTER_CENTER,
                 share_label,
                 FontId::proportional(13.5),
-                col(if shared { c.accent } else { c.text }),
+                col(if app.share_working || !app.share_ok { c.secondary } else if shared { c.accent } else { c.text }),
             );
-            if sresp.clicked() {
-                let url = format!("https://cal.livemessenger.win/?ev={}", ev.id);
-                let f = std::env::temp_dir().join("alcbc-clip.txt");
-                if std::fs::write(&f, &url).is_ok() {
-                    let st = std::process::Command::new("powershell")
-                        .args([
-                            "-NoProfile",
-                            "-Command",
-                            &format!(
-                                "Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 '{}')",
-                                f.display()
-                            ),
-                        ])
-                        .status();
-                    let _ = std::fs::remove_file(&f);
-                    if matches!(st, Ok(s) if s.success()) {
-                        app.share_msg_until = app.now_ts() as f64 + 2.6;
-                    }
-                }
+            if sresp.clicked() && !app.share_working {
+                app.share_working = true;
+                let ev2 = ev.clone();
+                let tx = app.share_tx.clone();
+                std::thread::spawn(move || {
+                    let r = crate::share::share_to_clipboard(&ev2);
+                    let _ = tx.send(r);
+                });
             }
             // H5 .sclose：✕ 圆钮叠在 sheet 右上角
             let xr = egui::Rect::from_center_size(
@@ -2147,7 +2142,7 @@ fn jump_to_key(app: &mut App, key: &str) {
 // ── 节目单解析（H5 progRows 同款）───────────────────────────
 
 #[derive(Clone, Debug)]
-enum ProgRow {
+pub(crate) enum ProgRow {
     /// 表格行：时间 | 事项 | 人员
     Table { t: String, item: String, who: String },
     /// 整行：cls = hi(accent) / muted(圣餐) / ink(正文)；ind = 缩进 16px
@@ -2156,7 +2151,7 @@ enum ProgRow {
 
 /// H5 progRows：首行=讲道人；「事项 时间 · 角色 人员」拆表；场地及预备拆条缩进；
 /// 题目行 accent；圣餐行 muted。
-fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
+pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
     let mut lines = prog.lines();
     let first = lines.next().unwrap_or_default().to_owned();
     let mut rows = Vec::new();
