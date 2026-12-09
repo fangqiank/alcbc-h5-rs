@@ -252,6 +252,53 @@ fn draw_play_icon(p: &egui::Painter, center: egui::Pos2, playing: bool, color: C
 // ── 底部 dock ───────────────────────────────────────────────
 
 /// 近似 CSS box-shadow：向 (dx,dy) 偏移的多层半透明扩张圆角矩形（egui 无原生阴影）
+/// 详情卡小图标（官网同款实心风，15px）：实心主形 + 卡底色镂空细节。
+/// kind 0=时钟 1=定位标 2=房形（组织者）；c 为图标中心
+fn sck_icon(p: &egui::Painter, c: egui::Pos2, kind: u8, ink: egui::Color32, bg: egui::Color32) {
+    match kind {
+        0 => {
+            p.circle_filled(c, 7.5, ink);
+            let st = egui::Stroke::new(1.8, bg);
+            p.line_segment([c, c + egui::vec2(0.0, -3.8)], st);
+            p.line_segment([c, c + egui::vec2(2.9, 1.6)], st);
+        }
+        1 => {
+            p.circle_filled(c + egui::vec2(0.0, -1.6), 5.6, ink);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    c + egui::vec2(-4.5, -0.4),
+                    c + egui::vec2(4.5, -0.4),
+                    c + egui::vec2(0.0, 8.2),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+            p.circle_filled(c + egui::vec2(0.0, -1.6), 2.2, bg);
+        }
+        _ => {
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    c + egui::vec2(-7.0, -0.5),
+                    c + egui::vec2(7.0, -0.5),
+                    c + egui::vec2(0.0, -7.2),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+            p.rect_filled(
+                egui::Rect::from_center_size(c + egui::vec2(0.0, 2.6), egui::vec2(10.5, 7.6)),
+                0.0,
+                ink,
+            );
+            p.rect_filled(
+                egui::Rect::from_center_size(c + egui::vec2(0.0, 4.4), egui::vec2(2.8, 4.4)),
+                0.0,
+                bg,
+            );
+        }
+    }
+}
+
 fn css_shadow(p: &egui::Painter, rect: egui::Rect, radius: f32, dx: f32, dy: f32, rgba: [u8; 4]) {
     let layers = 4;
     for i in 1..=layers {
@@ -1729,12 +1776,13 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             let chip_y = y + 4.0;
             let chips = [
                 (
-                    "⏱ 时间".to_owned(),
+                    "时间".to_owned(),
                     format!("{} {}", date_slash, time_span(&ev)), // H5 时间卡不含方式
                     None,
+                    0u8,
                 ),
                 (
-                    "📍 地点".to_owned(),
+                    "地点".to_owned(),
                     if ev.location.is_empty() {
                         "—".to_owned()
                     } else {
@@ -1745,14 +1793,17 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     } else {
                         Some(format!("https://maps.google.com/?q={}", &ev.location))
                     },
+                    1u8,
                 ),
             ];
-            for (i, (k, v, url)) in chips.iter().enumerate() {
+            for (i, (k, v, url, kind)) in chips.iter().enumerate() {
                 let cx = x0 + 20.0 + i as f32 * (chip_w + 10.0);
                 let cr = egui::Rect::from_min_size(egui::pos2(cx, chip_y), egui::vec2(chip_w, 54.0));
-                p.rect_filled(cr, 10.0, col(sheet_soft));
+                p.rect_filled(cr, 14.0, col(sheet_soft));
+                // 官网同款实心小图标（镂空细节用卡底色）
+                sck_icon(&p, egui::pos2(cx + 19.5, cr.top() + 17.5), *kind, col(c.secondary), col(sheet_soft));
                 p.text(
-                    egui::pos2(cx + 12.0, cr.top() + 10.0),
+                    egui::pos2(cx + 30.0, cr.top() + 10.0),
                     Align2::LEFT_TOP,
                     k.clone(),
                     FontId::proportional(12.0),
@@ -1872,9 +1923,10 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     egui::pos2(x0 + 20.0, y2),
                     egui::vec2(w - 40.0, org_card_h),
                 );
-                p.rect_filled(or, 10.0, col(sheet_soft));
+                p.rect_filled(or, 14.0, col(sheet_soft));
+                sck_icon(&p, egui::pos2(or.left() + 19.5, or.top() + 20.5), 2, col(c.text), col(sheet_soft));
                 p.text(
-                    egui::pos2(or.left() + 12.0, or.top() + 12.0),
+                    egui::pos2(or.left() + 30.0, or.top() + 12.0),
                     Align2::LEFT_TOP,
                     "组织者",
                     FontId::proportional(14.0),
