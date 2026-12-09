@@ -111,13 +111,13 @@ fn time_line(ev: &Event) -> String {
 // ── 入口 ────────────────────────────────────────────────────
 
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
-    // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）
+    // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）；同 dock 填页面色防黑条
     if app.audio.meta.loaded.load(std::sync::atomic::Ordering::Acquire) {
         egui::Panel::bottom("player")
             .exact_size(76.0)
             .frame(
                 egui::Frame::new()
-                    .fill(Color32::TRANSPARENT)
+                    .fill(app.colors.window)
                     .inner_margin(egui::Margin {
                         left: 14,
                         right: 14,
@@ -127,12 +127,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             )
             .show_inside(ui, |ui| player_bar(app, ui));
     }
-    // 底部 dock（浮动胶囊，居中）
+    // 底部 dock（浮动胶囊，居中）；面板底填页面色——透明会露出 eframe 黑清屏（亮色主题黑条）
     egui::Panel::bottom("dock")
         .exact_size(64.0)
         .frame(
             egui::Frame::new()
-                .fill(Color32::TRANSPARENT)
+                .fill(app.colors.window)
                 .inner_margin(egui::Margin::symmetric(0, 8)),
         )
         .show_inside(ui, |ui| dock(app, ui));
@@ -906,7 +906,7 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
     let c = app.colors.clone();
     let p = ui.painter();
     // 玻璃变量照抄 .switcher --w*/--b*（明：白高光×1/暗部×1；暗：高光×0.3/暗部×2）
-    let (w90, w80, w10, b20, b10, b8): ([u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]) =
+    let (w90, _w80, _w10, _b20, b10, b8): ([u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]) =
         if c.dark {
             (
                 [255, 255, 255, 69],
@@ -930,31 +930,13 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
     // 外投影（0 1px 5 b10 / 0 6px 16 b8）
     css_shadow(p, rect, 20.0, 0.0, 1.0, [0, 0, 0, b10[3]]);
     css_shadow(p, rect, 20.0, 0.0, 6.0, [0, 0, 0, b8[3]]);
+    // css_shadow 各层 expand 后覆盖 pill 内部，玻璃是半透明会叠出深灰——
+    // 先垫不透明页面底色再叠玻璃，视觉等效 H5 backdrop-filter 玻璃
+    p.rect_filled(rect, 20.0, c.window);
     // 玻璃底 rgba(187,187,188,.12)
     p.rect_filled(rect, 20.0, Color32::from_rgba_unmultiplied(187, 187, 188, 31));
-    // inset 堆叠：白细描边 + 顶左高光沿（w90）+ 右下白反光（w80）+ 暗部反射（b20/b10）
-    // 注意半径 20=半高 → 胶囊侧面全为弧线，横线必须收在平直区（±20）内，竖线省略（无处可画）
-    p.rect_stroke(rect, 20.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
-    p.hline(
-        (rect.left() + 21.0)..=(rect.right() - 21.0),
-        rect.top() + 1.5,
-        (1.5, g(w90)),
-    );
-    p.hline(
-        (rect.left() + 21.0)..=(rect.right() - 21.0),
-        rect.bottom() - 1.5,
-        (1.5, g(w80)),
-    );
-    p.hline(
-        (rect.left() + 21.0)..=(rect.right() - 21.0),
-        rect.top() + 4.0,
-        (2.0, g(b20)),
-    );
-    p.hline(
-        (rect.left() + 21.0)..=(rect.right() - 21.0),
-        rect.bottom() - 3.5,
-        (2.0, g(b10)),
-    );
+    // inset 高光：沿内缘一圈柔和白 rim（H5 无横贯条带；半径 20=半高，收缩后圆角 19 衔接）
+    p.rect_stroke(rect.shrink(1.2), 19.0, Stroke::new(1.2, g(w90)), egui::StrokeKind::Inside);
     let cell_w = 44.0;
     let modes = [ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark];
     for (i, mode) in modes.iter().enumerate() {
@@ -966,19 +948,10 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
             // 暗色下浮块底降透明度（H5 有 backdrop blur 融底，我们没有，92 灰在暗棕上过白）
             let ind = egui::Rect::from_center_size(center, egui::vec2(44.0, 28.0));
             css_shadow(p, ind, 14.0, 0.0, 3.0, [0, 0, 0, b8[3]]);
-            let ind_a = if c.dark { 34 } else { 92 };
+            p.rect_filled(ind, 14.0, c.window); // 同玻璃：垫底防阴影层透出
+            let ind_a = if c.dark { 34 } else { 150 }; // 亮色更白亮（H5 浮块明显比胶囊亮）
             p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, ind_a));
-            p.rect_stroke(ind, 14.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
-            p.hline(
-                (ind.left() + 15.0)..=(ind.right() - 15.0),
-                ind.top() + 1.0,
-                (1.0, g(w90)),
-            );
-            p.hline(
-                (ind.left() + 15.0)..=(ind.right() - 15.0),
-                ind.bottom() - 1.5,
-                (1.5, g(b10)),
-            );
+            p.rect_stroke(ind.shrink(1.0), 13.0, Stroke::new(1.0, g(w90)), egui::StrokeKind::Inside);
         }
         let resp = ui.interact(cell, egui::Id::new(("theme", i)), Sense::click());
         if resp.clicked() {
@@ -987,7 +960,7 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
         let col = if selected { c.accent } else { c.text };
         // 图标：逐笔复刻 index.html 三个 36-viewBox 填充 SVG
         let p = ui.painter();
-        let s = 0.74f32; // 36 → ~26px（H5 .switcher__icon 26px）
+        let s = 0.80f32; // 36 → ~29px（H5 .switcher__icon 实测 ~26px 且满格）
         let m = |vx: f32, vy: f32| egui::pos2(center.x + (vx - 18.0) * s, center.y + (vy - 18.0) * s);
         match i {
             0 => {
@@ -1664,7 +1637,8 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 None
             };
             let prog_h = prog_parsed.as_ref().map_or(0.0, |(_, rows)| {
-                20.0 + rows
+                // 首行讲道人：10 顶距 + 26 行高 = 36（原算 20 会把末行挤出卡片）
+                36.0 + rows
                     .iter()
                     .map(|r| match r {
                         ProgRow::Table { .. } => 30.0,
@@ -1917,6 +1891,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     FontId::proportional(13.0),
                     col(c.text),
                 );
+                y2 += 34.0; // 块高 48 = 14 顶距 + 34（标签+名字），与 sheet_h 预算一致
             }
             // ── btnrow：添加到日历（H5 .cta；桌面路径=生成 .ics 交给系统）──
             y2 += 14.0;
