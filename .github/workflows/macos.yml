@@ -56,14 +56,13 @@ jobs:
           </dict>
           </plist>
           PLIST
-          # 拖拽安装背景：dmg 里放 Applications 快捷方式
-          ln -s /Applications /Applications_link
       - name: Package dmg
         run: |
           APP="丰盛教会动态.app"
           mkdir -p dmg-src
           cp -R "$APP" dmg-src/
-          mv /Applications_link dmg-src/Applications
+          # 拖拽安装：dmg 里放 Applications 快捷方式
+          ln -s /Applications dmg-src/Applications
           hdiutil create -volname "丰盛教会动态" -srcfolder dmg-src \
             -ov -format UDZO "alcbc-h5-rs-macos.dmg"
       - uses: actions/upload-artifact@v5
