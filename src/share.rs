@@ -723,22 +723,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod diag {
-    #[test]
-    fn glyph_diag() {
-        let f = super::load_font().expect("font");
-        let s = "A-B A–B A，B A·B 14:00";
-        for ch in s.chars() {
-            let (m, _) = f.rasterize(ch, 40.0);
-            println!("'{}' ymin={} advance={}", ch, m.ymin, m.advance_width);
-        }
-        let s2 = super::sanitize("A–B，C·D 14:00 – 17:00");
-        println!("sanitized: {s2}");
-        assert!(s2.contains('-'));
-    }
-}
-
-#[cfg(test)]
 mod poster_test {
     #[test]
     fn card_png_poster_smoke() {

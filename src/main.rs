@@ -315,7 +315,9 @@ fn capture_ns_view(frame: &eframe::Frame) {
     }
     if let Some(win) = frame.winit_window() {
         if let Ok(h) = win.window_handle() {
-            if let RawWindowHandle::AppKit(akh) = h.raw_window_handle() {
+            if let raw_window_handle::RawWindowHandle::AppKit(akh) =
+                raw_window_handle::HasWindowHandle::raw_window_handle(&h)
+            {
                 let _ = NS_VIEW_PTR.set(akh.ns_view.as_ptr() as usize);
             }
         }
