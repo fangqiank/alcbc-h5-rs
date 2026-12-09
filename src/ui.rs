@@ -802,14 +802,28 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
 
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        // 主题三档玻璃胶囊（右对齐）——horizontal 包一层，行高取内容高，
-        // 不让 RTL 布局直接撑满父 ui 全高
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                theme_pill(app, ui);
-                ui.label(RichText::new(theme_label(app.theme_mode)).size(12.5).color(c.secondary));
-            });
-        });
+        // 主题三档玻璃胶囊（右对齐 + 当前模式标签在左，H5 .ab-theme）
+        // 手动定位：RTL 嵌套 ScrollArea 的 allocate 会右漂 ~125px（截图实测），绕开
+        let (row, _) = ui
+            .allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::hover());
+        eprintln!(
+            "[pillrow] row={row:?} avail={:.1} max={:?} clip={:?}",
+            ui.available_width(),
+            ui.max_rect(),
+            ui.clip_rect()
+        );
+        let pill = egui::Rect::from_min_size(
+            egui::pos2(row.right() - 150.0, row.top()),
+            egui::vec2(150.0, 40.0),
+        );
+        ui.painter().text(
+            egui::pos2(pill.left() - 10.0, row.center().y),
+            Align2::RIGHT_CENTER,
+            theme_label(app.theme_mode),
+            FontId::proportional(12.5),
+            c.secondary,
+        );
+        theme_pill(app, ui, pill);
         ui.add_space(14.0);
 
         // 教会信息卡（H5 .aboutcard：surface + card-line 1px 边、直角、padding 22 18、内容居中）
@@ -886,10 +900,10 @@ fn theme_label(mode: ThemeMode) -> &'static str {
     }
 }
 
-/// 三档玻璃胶囊：电脑（跟随系统）/ 太阳（明亮）/ 月亮（暗）
-fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
+/// 三档玻璃胶囊：电脑（跟随系统）/ 太阳（明亮）/ 月亮（暗）。
+/// rect 由调用方显式定位（RTL 嵌套 ScrollArea 会漂移，不走 allocate）。
+fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
     let c = app.colors.clone();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(150.0, 40.0), Sense::hover());
     let p = ui.painter();
     // 玻璃变量照抄 .switcher --w*/--b*（明：白高光×1/暗部×1；暗：高光×0.3/暗部×2）
     let (w90, w80, w10, b20, b10, b8): ([u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]) =
@@ -948,10 +962,12 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
         let cell = egui::Rect::from_center_size(center, egui::vec2(40.0, 30.0));
         let selected = app.theme_mode == *mode;
         if selected {
-            // 选中浮块：玻璃浮雕（::after——外投影 + .36 底 + 白高光/暗部内缘）
+            // 选中浮块：玻璃浮雕（::after——外投影 + 浮块底 + 白高光/暗部内缘）
+            // 暗色下浮块底降透明度（H5 有 backdrop blur 融底，我们没有，92 灰在暗棕上过白）
             let ind = egui::Rect::from_center_size(center, egui::vec2(44.0, 28.0));
             css_shadow(p, ind, 14.0, 0.0, 3.0, [0, 0, 0, b8[3]]);
-            p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, 92));
+            let ind_a = if c.dark { 34 } else { 92 };
+            p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, ind_a));
             p.rect_stroke(ind, 14.0, Stroke::new(1.0, g(w10)), egui::StrokeKind::Inside);
             p.hline(
                 (ind.left() + 15.0)..=(ind.right() - 15.0),
@@ -969,51 +985,105 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui) {
             app.theme_mode = *mode;
         }
         let col = if selected { c.accent } else { c.text };
+        // 图标：逐笔复刻 index.html 三个 36-viewBox 填充 SVG
         let p = ui.painter();
+        let s = 0.74f32; // 36 → ~26px（H5 .switcher__icon 26px）
+        let m = |vx: f32, vy: f32| egui::pos2(center.x + (vx - 18.0) * s, center.y + (vy - 18.0) * s);
         match i {
             0 => {
-                // 电脑：屏幕 + 支架 + 底座
-                let scr = egui::Rect::from_center_size(
-                    egui::pos2(center.x, center.y - 3.0),
-                    egui::vec2(20.0, 14.0),
+                // <rect 6,7 24×16 rx2.4 stroke 2.4> 屏 + <rect 16.8,24.6 2.4×2.8> 颈 + <rect 11,27.2 14×2.8 rx1.4> 底座
+                p.rect_stroke(
+                    egui::Rect::from_min_size(m(6.0, 7.0), egui::vec2(24.0 * s, 16.0 * s)),
+                    1.6,
+                    Stroke::new(1.6, col),
+                    egui::StrokeKind::Inside,
                 );
-                p.rect_stroke(scr, 3.0, Stroke::new(1.5, col), egui::StrokeKind::Inside);
-                p.line_segment(
-                    [
-                        egui::pos2(center.x, center.y + 4.0),
-                        egui::pos2(center.x, center.y + 8.0),
-                    ],
-                    Stroke::new(1.5, col),
+                p.rect_filled(
+                    egui::Rect::from_min_size(m(16.8, 24.6), egui::vec2(2.4 * s, 2.8 * s)),
+                    0.0,
+                    col,
                 );
-                p.line_segment(
-                    [
-                        egui::pos2(center.x - 6.0, center.y + 8.0),
-                        egui::pos2(center.x + 6.0, center.y + 8.0),
-                    ],
-                    Stroke::new(1.5, col),
+                p.rect_filled(
+                    egui::Rect::from_min_size(m(11.0, 27.2), egui::vec2(14.0 * s, 2.8 * s)),
+                    1.0,
+                    col,
                 );
             }
             1 => {
-                // 太阳：圆 + 8 射线
-                p.circle_stroke(center, 5.0, Stroke::new(1.5, col));
+                // 空心环（evenodd r6/r4 → 中径圆环 stroke）+ 8 根短射线
+                p.circle_stroke(center, 5.0 * s, Stroke::new(1.8, col));
                 for k in 0..8 {
-                    let a = k as f32 * std::f32::consts::TAU / 8.0;
-                    let d0 = 7.5;
-                    let d1 = 10.5;
+                    let a = k as f32 * std::f32::consts::TAU / 8.0 - std::f32::consts::FRAC_PI_2;
+                    let (d0, d1) = (9.4 * s, 13.4 * s);
                     p.line_segment(
                         [
                             center + egui::vec2(a.cos() * d0, a.sin() * d0),
                             center + egui::vec2(a.cos() * d1, a.sin() * d1),
                         ],
-                        Stroke::new(1.3, col),
+                        Stroke::new(2.0, col),
                     );
                 }
             }
             _ => {
-                // 月亮：双圆差集（外圆填充 + 内圆用面板色遮出月牙）
-                p.circle_filled(center, 6.5, col);
-                p.circle_filled(center + egui::vec2(3.4, -1.2), 5.4, c.panel);
-                p.circle_stroke(center, 6.5, Stroke::new(1.0, col));
+                // 月牙：双圆差集（咬合圆 C2 比本体大，右上咬掉 → 弯月开口朝右上）
+                let r1 = 11.0 * s;
+                let c1 = center;
+                let r2 = 13.5 * s;
+                let c2 = center + egui::vec2(4.6 * s, -4.6 * s);
+                let dv = c2 - c1;
+                let d = dv.length();
+                let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
+                let h = (r1 * r1 - a * a).max(0.0).sqrt();
+                let base = c1 + dv * (a / d);
+                let perp = egui::vec2(-dv.y, dv.x) * (h / d);
+                let p1 = base + perp;
+                let p2 = base - perp;
+                let ang = |v: egui::Vec2| v.y.atan2(v.x);
+                let a1 = ang(p1 - c1);
+                let mut a2 = ang(p2 - c1);
+                if a2 < a1 {
+                    a2 += std::f32::consts::TAU;
+                }
+                // 外弧走不含 c2 一侧：若中点方向指向 c2 则换成长弧的另一侧
+                let mid = a1 + (a2 - a1) / 2.0;
+                let flip = (egui::vec2(mid.cos(), mid.sin()).dot((c2 - c1).normalized())) > 0.0;
+                let (start, end) = if flip { (a2, a1 + std::f32::consts::TAU) } else { (a1, a2) };
+                let n = 26;
+                let outer: Vec<egui::Pos2> = (0..=n)
+                    .map(|k| {
+                        let t = start + (end - start) * (k as f32 / n as f32);
+                        c1 + egui::vec2(t.cos() * r1, t.sin() * r1)
+                    })
+                    .collect();
+                // 内弧：沿 C2 走「被咬进 C1 的那段」，从外弧终点回到外弧起点。
+                // 方向判断：弧中点方向必须朝向 c1，不对就反转走另一条弧
+                let qs = outer[0];
+                let qe = *outer.last().unwrap();
+                let b1 = ang(qe - c2);
+                let to_c1 = (c1 - c2).normalized();
+                let mut db = (ang(qs - c2) - b1).rem_euclid(std::f32::consts::TAU);
+                let bm = b1 + db / 2.0;
+                if egui::vec2(bm.cos(), bm.sin()).dot(to_c1) < 0.0 {
+                    db -= std::f32::consts::TAU;
+                }
+                let inner: Vec<egui::Pos2> = (0..=n)
+                    .map(|k| {
+                        let t = b1 + db * (k as f32 / n as f32);
+                        c2 + egui::vec2(t.cos() * r2, t.sin() * r2)
+                    })
+                    .collect();
+                // 凹形不能走 PathShape 填充（tessellation 假设凸多边形），手搓三角带
+                let mut mesh = egui::Mesh::default();
+                for pt in outer.iter().chain(inner.iter()) {
+                    mesh.colored_vertex(*pt, col);
+                }
+                for k in 0..n {
+                    let (o0, o1) = (k as u32, k as u32 + 1);
+                    let (i0, i1) = (n as u32 + 1 + k as u32, n as u32 + 2 + k as u32);
+                    mesh.add_triangle(o0, o1, i1);
+                    mesh.add_triangle(o0, i1, i0);
+                }
+                p.add(egui::Shape::Mesh(std::sync::Arc::new(mesh)));
             }
         }
     }
