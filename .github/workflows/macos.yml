@@ -1,10 +1,14 @@
 name: macOS build
 
 # 对齐 alcbc-tauri：私有仓库 macOS runner 配额有限，仅手动或打 tag 构建
+# 产物：universal binary（Intel + Apple Silicon）→ 丰盛教会动态.app → dmg → GitHub Release
 on:
   workflow_dispatch:
   push:
     tags: ['v*']
+
+permissions:
+  contents: write # 创建 Release 上传产物
 
 jobs:
   build-macos:
@@ -14,6 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo test
       - name: Build universal binary (Intel + Apple Silicon)
         run: |
           cargo build --release --target aarch64-apple-darwin
@@ -22,13 +27,52 @@ jobs:
             target/aarch64-apple-darwin/release/alcbc-h5-rs \
             target/x86_64-apple-darwin/release/alcbc-h5-rs \
             -output alcbc-h5-rs
+      - name: Bundle .app（Info.plist + icns 图标）
+        run: |
+          APP="丰盛教会动态.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp alcbc-h5-rs "$APP/Contents/MacOS/"
+          # icon.png → iconset → icns
+          mkdir -p icon.iconset
+          for s in 16 32 64 128 256 512; do
+            sips -z $s $s icons/icon.png --out "icon.iconset/icon_${s}x${s}.png" >/dev/null
+            dbl=$((s*2))
+            sips -z $dbl $dbl icons/icon.png --out "icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
+          done
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>丰盛教会动态</string>
+            <key>CFBundleDisplayName</key><string>丰盛教会动态</string>
+            <key>CFBundleIdentifier</key><string>org.abundantlifecbc.h5rs</string>
+            <key>CFBundleExecutable</key><string>alcbc-h5-rs</string>
+            <key>CFBundleIconFile</key><string>icon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          # 拖拽安装背景：dmg 里放 Applications 快捷方式
+          ln -s /Applications /Applications_link
       - name: Package dmg
         run: |
-          mkdir -p "丰盛教会动态"
-          cp alcbc-h5-rs "丰盛教会动态/"
-          hdiutil create -volname "丰盛教会动态" -srcfolder "丰盛教会动态" \
-            -ov -format UDZO "丰盛教会动态.dmg"
+          APP="丰盛教会动态.app"
+          mkdir -p dmg-src
+          cp -R "$APP" dmg-src/
+          mv /Applications_link dmg-src/Applications
+          hdiutil create -volname "丰盛教会动态" -srcfolder dmg-src \
+            -ov -format UDZO "alcbc-h5-rs-macos.dmg"
       - uses: actions/upload-artifact@v5
         with:
           name: macos-dmg
-          path: 丰盛教会动态.dmg
+          path: alcbc-h5-rs-macos.dmg
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: alcbc-h5-rs-macos.dmg
+          generate_release_notes: true
