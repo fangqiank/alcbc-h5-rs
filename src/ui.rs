@@ -114,6 +114,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）；同 dock 填页面色防黑条
     if app.audio.meta.loaded.load(std::sync::atomic::Ordering::Acquire) {
         egui::Panel::bottom("player")
+            .show_separator_line(false) // H5 无分隔线，默认横线去掉
             .exact_size(76.0)
             .frame(
                 egui::Frame::new()
@@ -129,6 +130,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
     }
     // 底部 dock（浮动胶囊，居中）；面板底填页面色——透明会露出 eframe 黑清屏（亮色主题黑条）
     egui::Panel::bottom("dock")
+        .show_separator_line(false) // 按钮上方横线 = 面板默认 separator
         .exact_size(64.0)
         .frame(
             egui::Frame::new()
