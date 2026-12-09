@@ -49,8 +49,11 @@ pub enum FetchMsg {
 /// 磁盘缓存根目录：%LOCALAPPDATA%/alcbc-h5-rs/cache。
 /// SWR 语义：各 spawn_* 先读缓存秒回 UI，再拉新鲜数据覆盖（对齐 H5 Service Worker 体验）。
 pub(crate) fn cache_dir() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(std::path::PathBuf::from(base).join("alcbc-h5-rs").join("cache"))
+    // Windows: %LOCALAPPDATA%；macOS/Linux: ~/.cache
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
+    Some(base.join("alcbc-h5-rs").join("cache"))
 }
 
 pub(crate) fn read_cache(name: &str) -> Option<String> {
