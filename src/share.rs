@@ -485,19 +485,17 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         [255, 255, 255],
     );
     let mut y = hero_h + 24.0;
-    // 海报
+    // 海报：等比缩放进 624×360 框内居中（H5 同款；blit 前必须缩放，原图会盖满整卡）
     if let Some(img) = &pic {
         if pic_h > 0.0 {
-            let px = PAD + ((cw as f32 - pic_w) / 2.0) as u32;
-            blit_img(
-                &mut canvas,
-                CW,
-                chh,
+            let scaled = image::imageops::resize(
                 img,
-                px,
-                y as u32,
-                14.0,
+                pic_w as u32,
+                pic_h as u32,
+                image::imageops::FilterType::Lanczos3,
             );
+            let px = PAD + ((cw as f32 - pic_w) / 2.0) as u32;
+            blit_img(&mut canvas, CW, chh, &scaled, px, y as u32, 14.0);
             y += pic_h + 24.0;
         } else {
             y += 24.0;
@@ -737,5 +735,24 @@ mod diag {
         let s2 = super::sanitize("A–B，C·D 14:00 – 17:00");
         println!("sanitized: {s2}");
         assert!(s2.contains('-'));
+    }
+}
+
+#[cfg(test)]
+mod poster_test {
+    #[test]
+    fn card_png_poster_smoke() {
+        // 非 worship + 海报：确认缩放不溢出
+        let Ok(text) = std::fs::read_to_string("E:/site/tmp-transcribe/ev.json") else {
+            return;
+        };
+        let evs = crate::data::parse(&text).expect("parse");
+        let ev = evs
+            .iter()
+            .find(|e| !e.title.contains("主日敬拜") && !e.image.is_empty() && crate::calendar::key_of(e.start) == "2026-12-03")
+            .expect("poster event");
+        let poster = crate::data::http_get(&ev.image, 20, 10 << 20).ok();
+        let png = super::card_png(ev, poster);
+        std::fs::write("E:/site/tmp-transcribe/card-poster.png", &png).expect("write");
     }
 }
