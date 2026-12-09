@@ -67,7 +67,14 @@ fn open_url(url: &str) {
 }
 
 fn header(ui: &mut egui::Ui, c: &crate::theme::Colors, text: &str) {
-    ui.label(RichText::new(text).strong().size(17.0).color(c.text));
+    // 标题统一雅黑族（main.rs 注册；缺雅黑回落 cjk）
+    ui.label(
+        RichText::new(text)
+            .strong()
+            .size(17.0)
+            .color(c.text)
+            .font(FontId::new(17.0, egui::FontFamily::Name("yahei".into()))),
+    );
     ui.add_space(10.0);
 }
 
@@ -447,7 +454,8 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
         RichText::new(format!("{}年{}月", app.y, app.m))
             .strong()
             .size(21.0)
-            .color(c.text),
+            .color(c.text)
+            .font(FontId::new(21.0, egui::FontFamily::Name("yahei".into()))),
     );
     ui.add_space(8.0);
 
