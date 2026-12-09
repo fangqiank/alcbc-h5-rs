@@ -998,65 +998,20 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
                 }
             }
             _ => {
-                // 月牙：双圆差集（咬合圆 C2 比本体大，右上咬掉 → 弯月开口朝右上）
-                let r1 = 11.0 * s;
-                let c1 = center;
-                let r2 = 13.5 * s;
-                let c2 = center + egui::vec2(4.6 * s, -4.6 * s);
-                let dv = c2 - c1;
-                let d = dv.length();
-                let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
-                let h = (r1 * r1 - a * a).max(0.0).sqrt();
-                let base = c1 + dv * (a / d);
-                let perp = egui::vec2(-dv.y, dv.x) * (h / d);
-                let p1 = base + perp;
-                let p2 = base - perp;
-                let ang = |v: egui::Vec2| v.y.atan2(v.x);
-                let a1 = ang(p1 - c1);
-                let mut a2 = ang(p2 - c1);
-                if a2 < a1 {
-                    a2 += std::f32::consts::TAU;
-                }
-                // 外弧走不含 c2 一侧：若中点方向指向 c2 则换成长弧的另一侧
-                let mid = a1 + (a2 - a1) / 2.0;
-                let flip = (egui::vec2(mid.cos(), mid.sin()).dot((c2 - c1).normalized())) > 0.0;
-                let (start, end) = if flip { (a2, a1 + std::f32::consts::TAU) } else { (a1, a2) };
-                let n = 26;
-                let outer: Vec<egui::Pos2> = (0..=n)
-                    .map(|k| {
-                        let t = start + (end - start) * (k as f32 / n as f32);
-                        c1 + egui::vec2(t.cos() * r1, t.sin() * r1)
-                    })
-                    .collect();
-                // 内弧：沿 C2 走「被咬进 C1 的那段」，从外弧终点回到外弧起点。
-                // 方向判断：弧中点方向必须朝向 c1，不对就反转走另一条弧
-                let qs = outer[0];
-                let qe = *outer.last().unwrap();
-                let b1 = ang(qe - c2);
-                let to_c1 = (c1 - c2).normalized();
-                let mut db = (ang(qs - c2) - b1).rem_euclid(std::f32::consts::TAU);
-                let bm = b1 + db / 2.0;
-                if egui::vec2(bm.cos(), bm.sin()).dot(to_c1) < 0.0 {
-                    db -= std::f32::consts::TAU;
-                }
-                let inner: Vec<egui::Pos2> = (0..=n)
-                    .map(|k| {
-                        let t = b1 + db * (k as f32 / n as f32);
-                        c2 + egui::vec2(t.cos() * r2, t.sin() * r2)
-                    })
-                    .collect();
-                // 凹形不能走 PathShape 填充（tessellation 假设凸多边形），手搓三角带
-                let mut mesh = egui::Mesh::default();
-                for pt in outer.iter().chain(inner.iter()) {
-                    mesh.colored_vertex(*pt, col);
-                }
-                for k in 0..n {
-                    let (o0, o1) = (k as u32, k as u32 + 1);
-                    let (i0, i1) = (n as u32 + 1 + k as u32, n as u32 + 2 + k as u32);
-                    mesh.add_triangle(o0, o1, i1);
-                    mesh.add_triangle(o0, i1, i0);
-                }
-                p.add(egui::Shape::Mesh(std::sync::Arc::new(mesh)));
+                // 月牙：正圆 + 背景色圆盖出右上咬口（浮块/胶囊底已垫不透明页色，背景是已知纯色）
+                // H5 形态：厚在左、开口朝右上
+                let body_r = 7.0;
+                let bite = egui::vec2(3.4, -2.8);
+                let bite_r = 6.2;
+                p.circle_filled(center, body_r, col);
+                let t = (if selected { if c.dark { 34 } else { 150 } } else { 31 }) as f32 / 255.0;
+                let mix = |w: u8, g: u8| (w as f32 * (1.0 - t) + g as f32 * t) as u8;
+                let cut = Color32::from_rgb(
+                    mix(c.window.r(), 187),
+                    mix(c.window.g(), 188),
+                    mix(c.window.b(), 188),
+                );
+                p.circle_filled(center + bite, bite_r, cut);
             }
         }
     }
@@ -1433,7 +1388,7 @@ fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64,
             ui.set_min_width(ui.available_width());
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                // 标题行 + 徽标（取消时划线变灰）
+                // 标题行 + 徽标（H5 .ctrow + .ct{flex:1}：标题占满、徽章右贴卡片右缘）
                 ui.horizontal(|ui| {
                     let mut t = RichText::new(ev.title.clone()).size(15.0).color(col(c.text));
                     t = if ev.cancelled {
@@ -1442,7 +1397,9 @@ fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64,
                         t.strong()
                     };
                     ui.label(t);
-                    badge(ui, c, ev, st, alpha);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        badge(ui, c, ev, st, alpha);
+                    });
                 });
                 if !ev.subtitle.is_empty() {
                     ui.label(RichText::new(ev.subtitle.clone()).size(12.5).color(col(c.secondary)));
