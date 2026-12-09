@@ -21,7 +21,7 @@ jobs:
         shell: cmd
         run: |
           choco install nsis -y --no-progress
-          "C:\Program Files (x86)\NSIS\makensis.exe" /DAPP_EXE=target\release\alcbc-h5-rs.exe /DOUT_FILE=alcbc-h5-rs-Setup.exe packaging\windows\installer.nsi
+          "C:\Program Files (x86)\NSIS\makensis.exe" /DAPP_EXE="%CD%\target\release\alcbc-h5-rs.exe" /DOUT_FILE="%CD%\alcbc-h5-rs-Setup.exe" packaging\windows\installer.nsi
       - uses: actions/upload-artifact@v5
         with:
           name: windows-build
