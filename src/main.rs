@@ -1,5 +1,7 @@
 //! ALCBC 教会动态 · 桌面对照原型（egui + fastframe-theme）
 //! 数据：EventOn REST 全量 → 客户端按月过滤（与 H5 同口径，固定卡尔加里 UTC-6）
+// 正式版编译为 GUI 子系统（双击不开黑框）；debug 保留控制台方便看日志
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod audio;
 mod calendar;
@@ -364,6 +366,16 @@ fn share_image(_png: Vec<u8>) -> Result<(), String> {
 }
 
 fn main() -> eframe::Result<()> {
+    // GUI 子系统下 CLI 子命令要把 stdout/stderr 挂回调用方终端
+    //（Rust std 惰性取 GetStdHandle，附加在首次打印前即可）；双击启动时无父控制台，静默失败无害
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    if std::env::args().len() > 1 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(dw_process_id: u32) -> i32;
+        }
+        unsafe { AttachConsole(u32::MAX) }; // ATTACH_PARENT_PROCESS
+    }
     match cli::dispatch(std::env::args().skip(1).collect()) {
         cli::Launch::Cli(code) => std::process::exit(code),
         cli::Launch::Gui(opts) => run_gui(opts),
