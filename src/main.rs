@@ -309,13 +309,15 @@ static NS_VIEW_PTR: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 /// 启动后第一帧把 winit NSView 指针存下（tauri 的 window.ns_view() 等价物）
 #[cfg(target_os = "macos")]
 fn capture_ns_view(frame: &eframe::Frame) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::{HasRawWindowHandle, HasWindowHandle, RawWindowHandle};
     if NS_VIEW_PTR.get().is_some() {
         return;
     }
     if let Some(win) = frame.winit_window() {
         if let Ok(h) = win.window_handle() {
-            if let RawWindowHandle::AppKit(akh) = h.raw_window_handle() {
+            // rwh 0.6：raw_window_handle 挂在弃用的 HasRawWindowHandle 上，返回 Result
+            #[allow(deprecated)]
+            if let Ok(RawWindowHandle::AppKit(akh)) = h.raw_window_handle() {
                 let _ = NS_VIEW_PTR.set(akh.ns_view.as_ptr() as usize);
             }
         }
