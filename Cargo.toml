@@ -1,6 +1,6 @@
 [package]
 name = "alcbc-h5-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 description = "丰盛教会动态 桌面版（egui + fastframe，对齐 alcbc-tauri 功能与界面）"
