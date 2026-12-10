@@ -405,7 +405,7 @@ fn run_gui(opts: cli::GuiOpts) -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // 对齐 alcbc-tauri：420×900 固定竖窗、不可缩放、不可最大化
         viewport: egui::ViewportBuilder::default()
-            .with_title("丰盛教会动态")
+            .with_title(concat!("丰盛教会动态 v", env!("CARGO_PKG_VERSION")))
             .with_inner_size([420.0, 900.0])
             .with_resizable(false)
             .with_minimize_button(false)
