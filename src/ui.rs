@@ -1352,10 +1352,10 @@ fn month_cell(
     if live {
         // broadcast 徽标：live_soft 药丸底 + 绿色声波，与活动色圆点区分开
         let p = ui.painter();
-        let ic = rect.right_top() - egui::vec2(13.0, 7.0);
+        let ic = rect.right_top() - egui::vec2(9.5, 6.0); // 贴角、远离下方活动点
         p.rect_filled(
-            egui::Rect::from_center_size(ic, egui::vec2(19.0, 12.0)),
-            5.5,
+            egui::Rect::from_center_size(ic, egui::vec2(17.0, 11.0)),
+            5.0,
             c.live_soft,
         );
         p.circle_filled(ic + egui::vec2(-2.5, 0.0), 1.5, c.live);
