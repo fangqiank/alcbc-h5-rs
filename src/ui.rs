@@ -490,7 +490,8 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
                     let is_today = *k == today_key;
                     let is_sel = app.sel.as_deref() == Some(k.as_str());
                     let mut clicked = false;
-                    week_cell(ui, &c, wlab[i], k, is_today, is_sel, &evs, cell_w, &mut clicked);
+                    let live = is_today && evs.iter().any(|e| now >= e.start && now <= e.end);
+                    week_cell(ui, &c, wlab[i], k, is_today, is_sel, live, &evs, cell_w, &mut clicked);
                     if clicked {
                         jump_to_key(app, k);
                     }
@@ -1194,6 +1195,7 @@ fn week_cell(
     key: &str,
     is_today: bool,
     is_sel: bool,
+    live: bool,
     evs: &[Event],
     cell_w: f32,
     clicked: &mut bool,
@@ -1266,6 +1268,10 @@ fn week_cell(
             FontId::proportional(9.5),
             c.secondary,
         );
+    }
+    if live {
+        // broadcast 徽标：贴格角（对齐月历格与 H5）
+        live_badge(ui.painter(), rect.right_top() + egui::vec2(-10.5, 7.5), c); // H5: top2px right2px
     }
 }
 
@@ -1351,30 +1357,33 @@ fn month_cell(
     }
     if live {
         // broadcast 徽标：live_soft 药丸底 + 绿色声波，与活动色圆点区分开
-        let p = ui.painter();
-        let ic = rect.right_top() - egui::vec2(9.5, 6.0); // 贴角、远离下方活动点
-        p.rect_filled(
-            egui::Rect::from_center_size(ic, egui::vec2(17.0, 11.0)),
-            5.0,
-            c.live_soft,
-        );
-        p.circle_filled(ic + egui::vec2(-2.5, 0.0), 1.5, c.live);
-        let st = Stroke::new(1.0, c.live);
-        let n = 5;
-        for r in [3.0, 4.8] {
-            for k in 0..n {
-                let half = std::f32::consts::FRAC_PI_3;
-                let a0 = k as f32 / n as f32 * 2.0 * half - half;
-                let a1 = (k + 1) as f32 / n as f32 * 2.0 * half - half;
-                // 右弧（声波从中心点向右发出）
-                p.line_segment(
-                    [
-                        ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a0.cos(), a0.sin()),
-                        ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a1.cos(), a1.sin()),
-                    ],
-                    st,
-                );
-            }
+        live_badge(ui.painter(), rect.right_top() + egui::vec2(-10.5, 7.5), c); // H5: top2px right2px
+    }
+}
+
+/// 进行中徽标：live_soft 药丸底 + 绿色 broadcast 声波（月历格与周条共用），ic 为药丸中心
+fn live_badge(p: &egui::Painter, ic: egui::Pos2, c: &crate::theme::Colors) {
+    p.rect_filled(
+        egui::Rect::from_center_size(ic, egui::vec2(17.0, 11.0)),
+        5.0,
+        c.live_soft,
+    );
+    p.circle_filled(ic + egui::vec2(-2.5, 0.0), 1.5, c.live);
+    let st = Stroke::new(1.0, c.live);
+    let n = 5;
+    for r in [3.0, 4.8] {
+        for k in 0..n {
+            let half = std::f32::consts::FRAC_PI_3;
+            let a0 = k as f32 / n as f32 * 2.0 * half - half;
+            let a1 = (k + 1) as f32 / n as f32 * 2.0 * half - half;
+            // 右弧（声波从中心点向右发出）
+            p.line_segment(
+                [
+                    ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a0.cos(), a0.sin()),
+                    ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a1.cos(), a1.sin()),
+                ],
+                st,
+            );
         }
     }
 }
