@@ -1350,24 +1350,28 @@ fn month_cell(
         );
     }
     if live {
-        // broadcast 图标：中心点 + 两侧声波弧（进行中）
+        // broadcast 徽标：live_soft 药丸底 + 绿色声波，与活动色圆点区分开
         let p = ui.painter();
-        let ic = rect.right_top() - egui::vec2(7.0, 7.0);
-        p.circle_filled(ic, 1.6, c.accent);
-        let st = Stroke::new(1.0, c.accent);
+        let ic = rect.right_top() - egui::vec2(13.0, 7.0);
+        p.rect_filled(
+            egui::Rect::from_center_size(ic, egui::vec2(19.0, 12.0)),
+            5.5,
+            c.live_soft,
+        );
+        p.circle_filled(ic + egui::vec2(-2.5, 0.0), 1.5, c.live);
+        let st = Stroke::new(1.0, c.live);
         let n = 5;
-        for r in [3.4, 5.4] {
+        for r in [3.0, 4.8] {
             for k in 0..n {
                 let half = std::f32::consts::FRAC_PI_3;
                 let a0 = k as f32 / n as f32 * 2.0 * half - half;
                 let a1 = (k + 1) as f32 / n as f32 * 2.0 * half - half;
-                // 右弧 + 左弧（镜像）
+                // 右弧（声波从中心点向右发出）
                 p.line_segment(
-                    [ic + r * egui::vec2(a0.cos(), a0.sin()), ic + r * egui::vec2(a1.cos(), a1.sin())],
-                    st,
-                );
-                p.line_segment(
-                    [ic - r * egui::vec2(a0.cos(), -a0.sin()), ic - r * egui::vec2(a1.cos(), -a1.sin())],
+                    [
+                        ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a0.cos(), a0.sin()),
+                        ic + egui::vec2(-2.5, 0.0) + r * egui::vec2(a1.cos(), a1.sin()),
+                    ],
                     st,
                 );
             }
