@@ -401,7 +401,39 @@ fn main() -> eframe::Result<()> {
     }
 }
 
+/// Windows 单实例守卫：创建命名互斥量，已存在 = 已有实例在跑 → false。
+/// 互斥量句柄故意不关，随进程存活到退出。
+#[cfg(target_os = "windows")]
+fn single_instance_guard() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(attrs: *const u32, initial_owner: i32, name: *const u16) -> isize;
+        fn GetLastError() -> u32;
+    }
+    let name: Vec<u16> = "alcbc-h5-rs-single-instance\0".encode_utf16().collect();
+    let _mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    unsafe { GetLastError() != 183 } // ERROR_ALREADY_EXISTS
+}
+
+/// 已有实例时弹系统消息框（比静默退出友好）
+#[cfg(target_os = "windows")]
+fn notify_already_running() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let text: Vec<u16> = "丰盛教会动态已在运行\0".encode_utf16().collect();
+    let cap: Vec<u16> = "丰盛教会动态\0".encode_utf16().collect();
+    unsafe { MessageBoxW(0, text.as_ptr(), cap.as_ptr(), 0x40) }; // MB_ICONINFORMATION
+}
+
 fn run_gui(opts: cli::GuiOpts) -> eframe::Result<()> {
+    // 单实例：命名互斥量已被占 → 弹提示退出（CLI 子命令不受影响）
+    #[cfg(target_os = "windows")]
+    if !single_instance_guard() {
+        notify_already_running();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         // 对齐 alcbc-tauri：420×900 固定竖窗、不可缩放、不可最大化
         viewport: egui::ViewportBuilder::default()
