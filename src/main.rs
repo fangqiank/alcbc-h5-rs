@@ -246,9 +246,12 @@ impl App {
                 if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
                     fam.push("cjk".to_owned());
                 }
-                // 标题字体族「yahei」：微软雅黑（详情卡标题用）；缺席时族内只有 cjk 兜底
-                let has_yahei = std::fs::read(r"C:\Windows\Fonts\msyh.ttc").ok();
-                if let Some(b) = has_yahei {
+                // 标题字体族「yahei」：微软雅黑**粗体**（egui 的 strong() 只变色不加粗，
+                // 对齐 tauri/浏览器的粗体标题渲染）；逐级回落 cjk
+                let yahei_src = [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc"]
+                    .iter()
+                    .find_map(|p| std::fs::read(p).ok());
+                if let Some(b) = yahei_src {
                     fonts.font_data.insert(
                         "yahei".to_owned(),
                         std::sync::Arc::new(egui::FontData::from_owned(b)),

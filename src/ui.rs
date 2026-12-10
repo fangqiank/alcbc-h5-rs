@@ -1825,7 +1825,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             for (i, (k, v, url, kind)) in chips.iter().enumerate() {
                 let cx = x0 + 20.0 + i as f32 * (chip_w + 10.0);
                 let cr = egui::Rect::from_min_size(egui::pos2(cx, chip_y), egui::vec2(chip_w, 54.0));
-                p.rect_filled(cr, 14.0, col(sheet_soft));
+                p.rect_filled(cr, 16.0, col(sheet_soft));
                 // 官网同款实心小图标（镂空细节用卡底色）
                 sck_icon(&p, egui::pos2(cx + 19.5, cr.top() + 17.5), *kind, col(c.secondary), col(sheet_soft));
                 p.text(
@@ -1949,7 +1949,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     egui::pos2(x0 + 20.0, y2),
                     egui::vec2(w - 40.0, org_card_h),
                 );
-                p.rect_filled(or, 14.0, col(sheet_soft));
+                p.rect_filled(or, 16.0, col(sheet_soft));
                 sck_icon(&p, egui::pos2(or.left() + 19.5, or.top() + 20.5), 2, col(c.text), col(sheet_soft));
                 p.text(
                     egui::pos2(or.left() + 30.0, or.top() + 12.0),
