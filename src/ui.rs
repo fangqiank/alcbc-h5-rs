@@ -1723,27 +1723,65 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 }
                 t
             };
-            // ── hero 0..120：活动色 135° 渐变 + 白字（time_line 已含参与方式，勿重复拼） ──
+            // ── hero 0..120：活动色 135° 渐变 + 白字；顶部两角沿 sheet 圆角（圆顶多边形 Mesh，
+            //    方形渐变会盖住 sheet 的上圆角） ──
             let hero = egui::Rect::from_min_size(egui::pos2(x0, sr.top()), egui::vec2(w, 120.0));
             {
-                let mut mesh = egui::Mesh::default();
                 let mid = Color32::from_rgb(
                     ((ev.color.r() as u16 + shade(0.72).r() as u16) / 2) as u8,
                     ((ev.color.g() as u16 + shade(0.72).g() as u16) / 2) as u8,
                     ((ev.color.b() as u16 + shade(0.72).b() as u16) / 2) as u8,
                 );
                 let dark = shade(0.72);
-                let v0 = mesh.vertices.len() as u32;
-                for (pos, colr) in [
-                    (hero.left_top(), col(ev.color)),
-                    (hero.right_top(), col(mid)),
-                    (hero.left_bottom(), col(mid)),
-                    (hero.right_bottom(), col(dark)),
-                ] {
-                    mesh.colored_vertex(pos, colr);
+                // 双线性混色近似 135° 渐变：左上=活动色 右上=mid 左下=mid 右下=dark
+                let grad = |x: f32, y: f32| -> Color32 {
+                    let r = ((x - x0) / w).clamp(0.0, 1.0);
+                    let t = ((y - sr.top()) / 120.0).clamp(0.0, 1.0);
+                    let mix = |a: u8, b: u8, c: u8, d: u8| -> u8 {
+                        let v = a as f32 * (1.0 - r) * (1.0 - t)
+                            + b as f32 * r * (1.0 - t)
+                            + c as f32 * (1.0 - r) * t
+                            + d as f32 * r * t;
+                        v.round() as u8
+                    };
+                    Color32::from_rgb(
+                        mix(ev.color.r(), mid.r(), mid.r(), dark.r()),
+                        mix(ev.color.g(), mid.g(), mid.g(), dark.g()),
+                        mix(ev.color.b(), mid.b(), mid.b(), dark.b()),
+                    )
+                };
+                // 边界点：左下 → 左上弧(180°→270°) → 顶边 → 右上弧(270°→360°) → 右下 → 底边
+                let r = 18.0_f32;
+                let n = 10;
+                let mut pts: Vec<egui::Pos2> = Vec::new();
+                pts.push(egui::pos2(x0, sr.top() + 120.0));
+                pts.push(egui::pos2(x0, sr.top() + r));
+                for k in 1..=n {
+                    let a = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
+                    pts.push(egui::pos2(
+                        x0 + r + r * a.cos(),
+                        sr.top() + r + r * a.sin(),
+                    ));
                 }
-                mesh.add_triangle(v0, v0 + 1, v0 + 2);
-                mesh.add_triangle(v0 + 1, v0 + 3, v0 + 2);
+                for k in 1..=n {
+                    let a = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
+                    pts.push(egui::pos2(
+                        x0 + w - r + r * a.cos(),
+                        sr.top() + r + r * a.sin(),
+                    ));
+                }
+                pts.push(egui::pos2(x0 + w, sr.top() + 120.0));
+                // 凸多边形：质心扇形三角化，顶点色按双线性渐变
+                let n_pts = pts.len();
+                let cen = egui::pos2(x0 + w / 2.0, sr.top() + 60.0);
+                let mut mesh = egui::Mesh::default();
+                let base = mesh.vertices.len() as u32;
+                mesh.colored_vertex(cen, grad(cen.x, cen.y));
+                for (i, pt) in pts.iter().enumerate() {
+                    mesh.colored_vertex(*pt, grad(pt.x, pt.y));
+                    let j = (i + 1) % n_pts;
+                    mesh.add_triangle(base, base + 1 + i as u32, base + 1 + j as u32);
+                }
                 p.add(egui::Shape::mesh(mesh));
             }
             let ix = x0 + 20.0;
