@@ -938,14 +938,6 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
             });
             contact_row(ui, &c, ContactIcon::Phone, "电话：", || {});
         });
-
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-        ui.label(
-            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                .size(10.0)
-                .color(c.secondary.gamma_multiply(0.6)),
-        );
-    });
     }); // ScrollArea
 }
 
