@@ -1350,13 +1350,28 @@ fn month_cell(
         );
     }
     if live {
-        ui.painter().text(
-            rect.right_top() - egui::vec2(3.0, -2.0),
-            Align2::RIGHT_TOP,
-            "●",
-            FontId::proportional(8.0),
-            c.accent,
-        );
+        // broadcast 图标：中心点 + 两侧声波弧（进行中）
+        let p = ui.painter();
+        let ic = rect.right_top() - egui::vec2(7.0, 7.0);
+        p.circle_filled(ic, 1.6, c.accent);
+        let st = Stroke::new(1.0, c.accent);
+        let n = 5;
+        for r in [3.4, 5.4] {
+            for k in 0..n {
+                let half = std::f32::consts::FRAC_PI_3;
+                let a0 = k as f32 / n as f32 * 2.0 * half - half;
+                let a1 = (k + 1) as f32 / n as f32 * 2.0 * half - half;
+                // 右弧 + 左弧（镜像）
+                p.line_segment(
+                    [ic + r * egui::vec2(a0.cos(), a0.sin()), ic + r * egui::vec2(a1.cos(), a1.sin())],
+                    st,
+                );
+                p.line_segment(
+                    [ic - r * egui::vec2(a0.cos(), -a0.sin()), ic - r * egui::vec2(a1.cos(), -a1.sin())],
+                    st,
+                );
+            }
+        }
     }
 }
 
