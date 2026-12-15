@@ -517,7 +517,7 @@ fn draw_icon(ui: &egui::Ui, center: egui::Pos2, icon: Icon, color: Color32) {
 
 fn cal_view(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
-    header(ui, &c, "教会动态");
+    header(ui, &c, "活动月历");
 
     // 月份行（对齐 H5：月历固定显示当月，无翻月导航；跨月只经周条点击）
     ui.label(
