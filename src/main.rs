@@ -438,6 +438,7 @@ fn run_gui(opts: cli::GuiOpts) -> eframe::Result<()> {
         // 对齐 alcbc-tauri：420×900 固定竖窗、不可缩放、不可最大化
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("丰盛教会动态 v", env!("CARGO_PKG_VERSION")))
+            .with_decorations(false) // 无原生标题条：自绘同色标题栏（ui.rs titlebar）
             .with_inner_size([420.0, 900.0])
             .with_resizable(false)
             .with_minimize_button(false)

@@ -117,7 +117,69 @@ fn time_line(ev: &Event) -> String {
 
 // ── 入口 ────────────────────────────────────────────────────
 
+/// 标题栏按钮：细线图标（T3 Code 风）。close=true 为 ✕（悬停红底白线），否则 ─ 最小化
+fn window_button(ui: &mut egui::Ui, app: &App, rect: egui::Rect, close: bool) {
+    let id = ui.id().with(if close { "btn_close" } else { "btn_min" });
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    let icon = if resp.hovered() {
+        if close {
+            ui.painter().rect_filled(rect, 4.0, app.colors.danger);
+            app.colors.on_accent
+        } else {
+            ui.painter().rect_filled(rect, 4.0, app.colors.surface_hover);
+            app.colors.text
+        }
+    } else {
+        app.colors.secondary
+    };
+    let s = egui::Stroke::new(1.2, icon);
+    let c = rect.center();
+    let p = ui.painter();
+    if close {
+        p.line_segment([c - egui::vec2(5.0, 5.0), c + egui::vec2(5.0, 5.0)], s);
+        p.line_segment([c + egui::vec2(-5.0, 5.0), c + egui::vec2(5.0, -5.0)], s);
+    } else {
+        p.line_segment([c - egui::vec2(6.0, 0.0), c + egui::vec2(6.0, 0.0)], s);
+    }
+    if resp.clicked() {
+        let cmd = if close {
+            egui::ViewportCommand::Close
+        } else {
+            egui::ViewportCommand::Minimized(true)
+        };
+        ui.ctx().send_viewport_cmd(cmd);
+    }
+}
+
 pub fn draw(app: &mut App, ui: &mut egui::Ui) {
+    // ── 自绘标题栏（无原生条：与页面同色无缝，右侧细线最小化/关闭，空白区可拖动窗口）
+    egui::Panel::top("titlebar")
+        .show_separator_line(false)
+        .exact_size(34.0)
+        .frame(
+            egui::Frame::new()
+                .fill(app.colors.window)
+                .inner_margin(egui::Margin::symmetric(4, 0)),
+        )
+        .show_inside(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let drag = ui.interact(rect, ui.id().with("titlebar_drag"), egui::Sense::click_and_drag());
+            if drag.drag_started_by(egui::PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let bw = 34.0;
+            let cy = rect.center().y;
+            let close = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - bw, cy - 15.0),
+                egui::vec2(bw, 30.0),
+            );
+            let minimize = egui::Rect::from_min_size(
+                egui::pos2(close.left() - bw, cy - 15.0),
+                egui::vec2(bw, 30.0),
+            );
+            window_button(ui, app, minimize, false);
+            window_button(ui, app, close, true);
+        });
     // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）；同 dock 填页面色防黑条
     if app.audio.meta.loaded.load(std::sync::atomic::Ordering::Acquire) {
         egui::Panel::bottom("player")
