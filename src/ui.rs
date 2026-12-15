@@ -517,7 +517,7 @@ fn draw_icon(ui: &egui::Ui, center: egui::Pos2, icon: Icon, color: Color32) {
 
 fn cal_view(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
-    header(ui, &c, "丰盛华人浸信会 · 教会动态");
+    header(ui, &c, "教会动态");
 
     // 月份行（对齐 H5：月历固定显示当月，无翻月导航；跨月只经周条点击）
     ui.label(
@@ -679,7 +679,7 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
         ui,
         &c,
         &format!(
-            "丰盛华人浸信会 · {}年{}月活动列表",
+            "{}年{}月活动列表",
             app.y, app.m
         ),
     );
@@ -752,7 +752,7 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
 fn preach_view(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
     app.start_sermons();
-    header(ui, &c, "丰盛华人浸信会 · 讲道重温");
+    header(ui, &c, "讲道重温");
 
     let Some(posts) = app.sermons.clone() else {
         if let Some(e) = &app.sermons_error {
