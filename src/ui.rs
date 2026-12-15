@@ -167,6 +167,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             if drag.drag_started_by(egui::PointerButton::Primary) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
+            // 左侧标题：应用名 + 版本（同 H5 页头口径）
+            ui.painter().text(
+                egui::pos2(rect.left() + 8.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                format!("丰盛华人浸信会 · 教会动态 v{}", env!("CARGO_PKG_VERSION")),
+                egui::FontId::proportional(13.5),
+                app.colors.text,
+            );
             let bw = 34.0;
             let cy = rect.center().y;
             let close = egui::Rect::from_min_size(
