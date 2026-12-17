@@ -612,7 +612,6 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
                                     &c,
                                     &k,
                                     &today_key,
-                                    now,
                                     is_sel,
                                     mcw,
                                     &day_events(app, &k),
@@ -1343,7 +1342,6 @@ fn month_cell(
     c: &crate::theme::Colors,
     key: &str,
     today_key: &str,
-    now: i64,
     is_sel: bool,
     cell_w: f32,
     evs: &[Event],
@@ -1351,7 +1349,6 @@ fn month_cell(
 ) {
     let day: u32 = key[8..].parse().unwrap_or(0);
     let is_today = key == today_key;
-    let live = is_today && evs.iter().any(|e| now >= e.start && now <= e.end);
 
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 42.0), Sense::click());
     if resp.clicked() {
@@ -1417,13 +1414,9 @@ fn month_cell(
             c.secondary,
         );
     }
-    if live {
-        // broadcast 徽标：live_soft 药丸底 + 绿色声波，与活动色圆点区分开
-        live_badge(ui.painter(), rect.right_top() + egui::vec2(-10.5, 7.5), c); // H5: top2px right2px
-    }
 }
 
-/// 进行中徽标：live_soft 药丸底 + 绿色 broadcast 声波（月历格与周条共用），ic 为药丸中心
+/// 进行中徽标：live_soft 药丸底 + 绿色 broadcast 声波（仅本周条，月历格不显示），ic 为药丸中心
 fn live_badge(p: &egui::Painter, ic: egui::Pos2, c: &crate::theme::Colors) {
     p.rect_filled(
         egui::Rect::from_center_size(ic, egui::vec2(17.0, 11.0)),
