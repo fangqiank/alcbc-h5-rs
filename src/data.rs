@@ -327,6 +327,16 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             == Some("yes");
 
         for (i, (s, t)) in occurrences.iter().enumerate() {
+            // H5 OCC_OVERRIDE 同款（2026-12 临时）：CCF四层查经 12-24 这场实为
+            // 圣诞特别团契 17:00-20:00（显示时区 UTC-6 → start=UTC 12-24 23:00,
+            // end=UTC 12-25 02:00）。数据源修复后删除本段。
+            let ov = id == "2699" && crate::calendar::key_of(*s) == "2026-12-24";
+            let (s, t) = if ov {
+                let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
+                (day0 + 23 * 3600, day0 + 26 * 3600)
+            } else {
+                (*s, *t)
+            };
             let subtitle = subs
                 .get(i)
                 .copied()
@@ -343,16 +353,23 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 == Some("cancelled");
             out.push(Event {
                 id: format!("{id}_{i}"),
-                start: *s,
-                end: *t,
-                title: e
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
+                start: s,
+                end: t,
+                title: if ov {
+                    "圣诞特别团契".to_owned()
+                } else {
+                    e.get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned()
+                },
                 subtitle: subtitle.trim().to_owned(),
-                color,
+                color: if ov {
+                    Color32::from_rgb(0xD4, 0x25, 0x36) // 圣诞红
+                } else {
+                    color
+                },
                 location: location.clone(),
                 organizer: e
                     .get("organizer_name")
@@ -366,11 +383,14 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 mode: mode.to_owned(),
                 cancelled: cx_all || ri_cancelled,
                 hide_endtime,
-                image: e
-                    .get("image_url")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                image: if ov {
+                    "https://cal.livemessenger.win/posters/christmas-eve-2026.jpg".to_owned()
+                } else {
+                    e.get("image_url")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                },
             });
         }
     }
@@ -465,5 +485,24 @@ mod tests {
 
     fn calendar_key(e: &Event) -> String {
         crate::calendar::key_of(e.start)
+    }
+
+    #[test]
+    fn occ_override_only_hits_2699_on_dec24() {
+        // unix 1_798_158_600 = 卡尔加里 2026-12-24 18:30（当天场次，命中覆盖）
+        let text = r#"{"events":{
+            "2699":{"start":1798158600,"end":1798158600,"name":"CCF四层查经","repeats":[[1798158600,1798191600]]},
+            "42":{"start":1798158600,"end":1798158600,"name":"其他活动","repeats":[[1798158600,1798191600]]}
+        }}"#;
+        let evs = parse(text).expect("parse");
+        assert_eq!(evs.len(), 2);
+        let xmas = evs.iter().find(|e| e.id == "2699_0").unwrap();
+        let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
+        assert_eq!(xmas.title, "圣诞特别团契");
+        assert_eq!(xmas.start, day0 + 23 * 3600); // 卡尔加里 17:00 = UTC 23:00
+        assert_eq!(xmas.end, day0 + 26 * 3600); // 20:00 = UTC 次日 02:00
+        assert!(xmas.image.contains("christmas-eve-2026"));
+        let other = evs.iter().find(|e| e.id == "42_0").unwrap();
+        assert_eq!(other.title, "其他活动"); // 非 2699 不覆盖
     }
 }
