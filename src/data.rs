@@ -327,9 +327,10 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             == Some("yes");
 
         for (i, (s, t)) in occurrences.iter().enumerate() {
-            // H5 OCC_OVERRIDE 同款（2026-12 临时）：CCF四层查经 12-24 这场实为
-            // 圣诞特别团契 17:00-20:00（显示时区 UTC-6 → start=UTC 12-24 23:00,
-            // end=UTC 12-25 02:00）。数据源修复后删除本段。
+            // 单场时间覆盖（2026-12 临时）：CCF四层查经 12-24 这场实为圣诞特别团契
+            // 17:00-20:00（显示时区 UTC-6 → start=UTC 12-24 23:00, end=UTC 12-25 02:00）。
+            // Repeat Customizer 插件不支持改单场时间，标题/海报/颜色走服务端
+            // ri_custom（_repeat_data 透出），时间数据源修复后删除本段。
             let ov = id == "2699" && crate::calendar::key_of(*s) == "2026-12-24";
             let (s, t) = if ov {
                 let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
@@ -337,6 +338,8 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             } else {
                 (*s, *t)
             };
+            // 单场自定义（服务端 _repeat_data 透出）：标题/颜色/海报按场次覆盖
+            let rc = e.get("ri_custom").and_then(|m| m.get(&i.to_string()));
             let subtitle = subs
                 .get(i)
                 .copied()
@@ -355,21 +358,23 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 id: format!("{id}_{i}"),
                 start: s,
                 end: t,
-                title: if ov {
-                    "圣诞特别团契".to_owned()
-                } else {
-                    e.get("name")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .trim()
-                        .to_owned()
-                },
+                title: rc
+                    .and_then(|v| v.get("title"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        e.get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned()
+                    }),
                 subtitle: subtitle.trim().to_owned(),
-                color: if ov {
-                    Color32::from_rgb(0xD4, 0x25, 0x36) // 圣诞红
-                } else {
-                    color
-                },
+                color: rc
+                    .and_then(|v| v.get("color"))
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|s| fastframe_theme::parse_color(&format!("#{s}")))
+                    .unwrap_or(color),
                 location: location.clone(),
                 organizer: e
                     .get("organizer_name")
@@ -383,14 +388,16 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 mode: mode.to_owned(),
                 cancelled: cx_all || ri_cancelled,
                 hide_endtime,
-                image: if ov {
-                    "https://cal.livemessenger.win/posters/christmas-eve-2026.jpg".to_owned()
-                } else {
-                    e.get("image_url")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                },
+                image: rc
+                    .and_then(|v| v.get("image_url"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        e.get("image_url")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned()
+                    }),
             });
         }
     }
@@ -491,17 +498,21 @@ mod tests {
     fn occ_override_only_hits_2699_on_dec24() {
         // unix 1_798_158_600 = 卡尔加里 2026-12-24 18:30（当天场次，命中覆盖）
         let text = r#"{"events":{
-            "2699":{"start":1798158600,"end":1798158600,"name":"CCF四层查经","repeats":[[1798158600,1798191600]]},
+            "2699":{"start":1798158600,"end":1798158600,"name":"CCF四层查经","image_url":"old.jpg",
+                    "repeats":[[1798158600,1798191600]],
+                    "ri_custom":{"0":{"title":"圣诞特别团契","color":"d42537","image_url":"https://x/poster.jpg"}}},
             "42":{"start":1798158600,"end":1798158600,"name":"其他活动","repeats":[[1798158600,1798191600]]}
         }}"#;
         let evs = parse(text).expect("parse");
         assert_eq!(evs.len(), 2);
         let xmas = evs.iter().find(|e| e.id == "2699_0").unwrap();
         let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
+        // 标题/海报来自服务端 ri_custom；时间仍是本地覆盖
         assert_eq!(xmas.title, "圣诞特别团契");
+        assert_eq!(xmas.image, "https://x/poster.jpg");
+        assert_eq!(xmas.color, Color32::from_rgb(0xD4, 0x25, 0x37));
         assert_eq!(xmas.start, day0 + 23 * 3600); // 卡尔加里 17:00 = UTC 23:00
         assert_eq!(xmas.end, day0 + 26 * 3600); // 20:00 = UTC 次日 02:00
-        assert!(xmas.image.contains("christmas-eve-2026"));
         let other = evs.iter().find(|e| e.id == "42_0").unwrap();
         assert_eq!(other.title, "其他活动"); // 非 2699 不覆盖
     }
