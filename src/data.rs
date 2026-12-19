@@ -354,6 +354,11 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                         .and_then(serde_json::Value::as_str)
                 })
                 == Some("cancelled");
+            // 已取消场次直接不渲染（整系列取消或单场 _repeat_data 取消），
+            // 不显示「已取消」标记——列表随之消失
+            if cx_all || ri_cancelled {
+                continue;
+            }
             out.push(Event {
                 id: format!("{id}_{i}"),
                 start: s,
@@ -515,5 +520,22 @@ mod tests {
         assert_eq!(xmas.end, day0 + 26 * 3600); // 20:00 = UTC 次日 02:00
         let other = evs.iter().find(|e| e.id == "42_0").unwrap();
         assert_eq!(other.title, "其他活动"); // 非 2699 不覆盖
+    }
+
+    #[test]
+    fn cancelled_occurrences_are_not_rendered() {
+        // 整系列取消（event_status）与单场取消（ri_status）都不出现在列表里
+        let text = r#"{"events":{
+            "10":{"start":1798158600,"end":1798158600,"name":"整系列取消","event_status":"cancelled",
+                  "repeats":[[1798158600,1798191600]]},
+            "20":{"start":1798158600,"end":1798158600,"name":"单场取消",
+                  "repeats":[[1798158600,1798191600]],
+                  "ri_status":{"0":{"status":"cancelled"}}},
+            "30":{"start":1798158600,"end":1798158600,"name":"正常活动",
+                  "repeats":[[1798158600,1798191600]]}
+        }}"#;
+        let evs = parse(text).expect("parse");
+        assert!(evs.iter().all(|e| e.id != "10_0" && e.id != "20_0"), "cancelled must be skipped");
+        assert_eq!(evs.iter().filter(|e| e.id == "30_0").count(), 1);
     }
 }
