@@ -773,9 +773,9 @@ fn preach_view(app: &mut App, ui: &mut egui::Ui) {
 
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.add_space(4.0);
-        for s in posts.iter() {
+        for (i, s) in posts.iter().enumerate() {
             let mut play = false;
-            sermon_card(ui, &c, s, &app.audio, &mut play);
+            sermon_card(ui, &c, s, &app.audio, &mut play, i == 0);
             if play {
                 if s.audio.is_empty() {
                     open_url(&s.link); // 无音频：退化为打开原帖
@@ -794,6 +794,7 @@ fn sermon_card(
     s: &crate::data::Sermon,
     audio: &crate::audio::AudioHandle,
     play: &mut bool,
+    is_new: bool,
 ) {
     // H5 播放语义：本卡是当前曲目时按钮变 ⏸（暂停/继续），否则开播
     let is_cur = *audio.meta.link.lock().unwrap() == s.link;
@@ -920,6 +921,38 @@ fn sermon_card(
             }
         })
         .response;
+    // H5 首卡挂角丝带（NEW）：贴 H5 真实 CSS 烘焙的透明贴图（assets/ribbon.png），
+    // 渐变/串珠/高光/卷边/字体与线上逐像素一致；egui 手绘模拟版已废弃（块状失真）
+    if is_new {
+        draw_ribbon(ui, resp.rect);
+    }
+}
+
+// ── 讲道首卡 NEW 挂角丝带（贴图版）──────────────────────────
+// assets/ribbon.png：H5 v267 `.pcorner` 真实 CSS 在透明底 110x110 舞台上的
+// 2x 渲染（220x220，容器占 (10,0)-(110,100)）。贴到卡片右上角时容器对齐
+// (right-95, top-5)，即整图原点 = (right-105, top-5)。
+fn draw_ribbon(ui: &mut egui::Ui, card: egui::Rect) {
+    const PNG: &[u8] = include_bytes!("../assets/ribbon.png");
+    let handle = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::new("ribbon-tex")))
+        .unwrap_or_else(|| {
+            let img = image::load_from_memory(PNG).expect("assets/ribbon.png").to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, &img.into_raw());
+            ui.ctx().load_texture("ribbon", color, egui::TextureOptions::LINEAR)
+        });
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(card.right() - 105.0, card.top() - 5.0),
+        egui::vec2(110.0, 110.0),
+    );
+    ui.painter().image(
+        handle.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
 }
 
 // ── 关于视图（基准截图 4）─────────────────────────────────
