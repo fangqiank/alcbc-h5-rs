@@ -1758,10 +1758,16 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             // H5 .sheet：贴底全宽、上圆角 18；内容全部显式坐标绘制，免嵌套布局漂移
             let has_img = !ev.image.is_empty();
             let prog_parsed = if ev.title.contains("主日敬拜") {
-                app.worship
-                    .as_ref()
-                    .and_then(|m| m.get(&calendar::key_of(ev.start)))
-                    .map(|t| prog_rows(t))
+                // 单场活动细节（主数据源）优先，官网节目单端点兜底
+                let text = if ev.rd.is_empty() {
+                    app.worship
+                        .as_ref()
+                        .and_then(|m| m.get(&calendar::key_of(ev.start)))
+                        .cloned()
+                } else {
+                    Some(ev.rd.clone())
+                };
+                text.as_deref().map(prog_rows)
             } else {
                 None
             };

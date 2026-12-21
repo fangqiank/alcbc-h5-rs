@@ -25,6 +25,9 @@ pub struct Event {
     pub cancelled: bool,
     pub hide_endtime: bool,
     pub image: String,
+    /// 单场「活动细节」（ri_custom.details）：主日敬拜节目单主数据源，
+    /// 空 = 回落官网节目单端点（worship map）
+    pub rd: String,
 }
 
 /// 讲道卡（preach.livemessenger.win clean=1 API 直接给干净字段）
@@ -403,6 +406,11 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                             .unwrap_or_default()
                             .to_owned()
                     }),
+                rd: rc
+                    .and_then(|v| v.get("details"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(|s| strip_html(s))
+                    .unwrap_or_default(),
             });
         }
     }
