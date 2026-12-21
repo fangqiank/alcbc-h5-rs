@@ -329,18 +329,7 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
         let hide_endtime = e.get("evo_hide_endtime").and_then(serde_json::Value::as_str)
             == Some("yes");
 
-        for (i, (s, t)) in occurrences.iter().enumerate() {
-            // 单场时间覆盖（2026-12 临时）：CCF四层查经 12-24 这场实为圣诞特别团契
-            // 17:00-20:00（显示时区 UTC-6 → start=UTC 12-24 23:00, end=UTC 12-25 02:00）。
-            // Repeat Customizer 插件不支持改单场时间，标题/海报/颜色走服务端
-            // ri_custom（_repeat_data 透出），时间数据源修复后删除本段。
-            let ov = id == "2699" && crate::calendar::key_of(*s) == "2026-12-24";
-            let (s, t) = if ov {
-                let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
-                (day0 + 23 * 3600, day0 + 26 * 3600)
-            } else {
-                (*s, *t)
-            };
+        for (i, &(s, t)) in occurrences.iter().enumerate() {
             // 单场自定义（服务端 _repeat_data 透出）：标题/颜色/海报按场次覆盖
             let rc = e.get("ri_custom").and_then(|m| m.get(&i.to_string()));
             let subtitle = subs
@@ -507,28 +496,6 @@ mod tests {
         crate::calendar::key_of(e.start)
     }
 
-    #[test]
-    fn occ_override_only_hits_2699_on_dec24() {
-        // unix 1_798_158_600 = 卡尔加里 2026-12-24 18:30（当天场次，命中覆盖）
-        let text = r#"{"events":{
-            "2699":{"start":1798158600,"end":1798158600,"name":"CCF四层查经","image_url":"old.jpg",
-                    "repeats":[[1798158600,1798191600]],
-                    "ri_custom":{"0":{"title":"圣诞特别团契","color":"d42537","image_url":"https://x/poster.jpg"}}},
-            "42":{"start":1798158600,"end":1798158600,"name":"其他活动","repeats":[[1798158600,1798191600]]}
-        }}"#;
-        let evs = parse(text).expect("parse");
-        assert_eq!(evs.len(), 2);
-        let xmas = evs.iter().find(|e| e.id == "2699_0").unwrap();
-        let day0 = crate::calendar::days_from_civil(2026, 12, 24) * 86400;
-        // 标题/海报来自服务端 ri_custom；时间仍是本地覆盖
-        assert_eq!(xmas.title, "圣诞特别团契");
-        assert_eq!(xmas.image, "https://x/poster.jpg");
-        assert_eq!(xmas.color, Color32::from_rgb(0xD4, 0x25, 0x37));
-        assert_eq!(xmas.start, day0 + 23 * 3600); // 卡尔加里 17:00 = UTC 23:00
-        assert_eq!(xmas.end, day0 + 26 * 3600); // 20:00 = UTC 次日 02:00
-        let other = evs.iter().find(|e| e.id == "42_0").unwrap();
-        assert_eq!(other.title, "其他活动"); // 非 2699 不覆盖
-    }
 
     #[test]
     fn cancelled_occurrences_are_not_rendered() {
