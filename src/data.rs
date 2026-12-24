@@ -64,6 +64,19 @@ pub(crate) fn read_cache(name: &str) -> Option<String> {
     std::fs::read_to_string(path).ok().filter(|s| !s.is_empty())
 }
 
+/// 内嵌资源（include_bytes 编进二进制）落地缓存目录后给 file:// URI——
+/// 安装包机器上没有 CARGO_MANIFEST_DIR，编译期路径的 fs::read/file:// 全会失效。
+/// 失败返回 None（调用方降级为不显示，仅影响外观）
+pub(crate) fn asset_uri(name: &str, bytes: &[u8]) -> Option<String> {
+    let dir = cache_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let p = dir.join(name);
+    if !p.exists() {
+        std::fs::write(&p, bytes).ok()?;
+    }
+    Some(format!("file://{}", p.to_str()?.replace('\\', "/")))
+}
+
 pub(crate) fn write_cache(name: &str, text: &str) {
     if let Some(dir) = cache_dir() {
         let _ = std::fs::create_dir_all(&dir);

@@ -14,12 +14,17 @@ const ACCENT: [u8; 3] = [0xC9, 0x55, 0x3F];
 const TEXT: [u8; 3] = [0xE8, 0xE6, 0xE1];
 const SECONDARY: [u8; 3] = [0xA8, 0xA4, 0x9B];
 
-/// 按候选路径找带 CJK 的单字体 TTF
+/// 按候选路径找带 CJK 的单字体（Win/macOS/Linux 系统字体；ttc 取第一个 face）
 fn load_font() -> Result<Font, String> {
-    const CANDIDATES: [&str; 3] = [
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    const CANDIDATES: [&str; 8] = [
+        "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\simhei.ttf",
-        "/System/Library/Fonts/Supplemental/Songti.ttc", // fontdue 不支持 ttc，仅占位报错
+        "C:\\Windows\\Fonts\\Deng.ttf",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     ];
     for path in CANDIDATES {
         if let Ok(bytes) = std::fs::read(path) {
@@ -586,8 +591,8 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         }
     }
     let fy = y + 30.0;
-    if let Ok(logo_bytes) = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "\\icons\\logo.png")) {
-        if let Ok(img) = image::load_from_memory(&logo_bytes) {
+    {
+        if let Ok(img) = image::load_from_memory(include_bytes!("../icons/logo.png")) {
             let img = img.to_rgba8();
             let (iw, ih) = img.dimensions();
             let sc = (230.0 / iw as f32).min(165.0 / ih as f32);

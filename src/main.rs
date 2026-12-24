@@ -308,10 +308,9 @@ impl eframe::App for App {
     }
 }
 
-/// 从 icons/128x128.png 解码窗口图标（失败返回 None，仅影响外观）
+/// 从内嵌 128x128.png 解码窗口图标（失败返回 None，仅影响外观）
 fn window_icon() -> Option<egui::IconData> {
-    let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "\\icons\\128x128.png")).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let img = image::load_from_memory(include_bytes!("../icons/128x128.png")).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     Some(egui::IconData {
         width: w,

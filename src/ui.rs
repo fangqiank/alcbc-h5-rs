@@ -992,20 +992,22 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
             .corner_radius(0.0)
             .inner_margin(egui::Margin::symmetric(18, 22))
             .show(ui, |ui| {
-            // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）
-            let logo_uri = format!(
-                "file:///{}/icons/logo-midgold.png", // Windows file URL 需三斜杠
-                env!("CARGO_MANIFEST_DIR").replace('\\', "/")
+            // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）；内嵌资源落地缓存目录
+            let logo_uri = crate::data::asset_uri(
+                "logo-midgold.png",
+                include_bytes!("../icons/logo-midgold.png"),
             );
             let avail = ui.available_width();
             let lw = (avail * 0.8).min(250.0);
             let lh = lw * 480.0 / 1947.0;
             let (lrect, _) = ui
                 .allocate_exact_size(egui::vec2(avail, lh), Sense::hover());
-            let img = egui::Image::from_uri(&logo_uri)
-                .maintain_aspect_ratio(true)
-                .fit_to_exact_size(egui::vec2(lw, lh));
-            ui.put(egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)), img);
+            if let Some(uri) = &logo_uri {
+                let img = egui::Image::from_uri(uri)
+                    .maintain_aspect_ratio(true)
+                    .fit_to_exact_size(egui::vec2(lw, lh));
+                ui.put(egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)), img);
+            }
             ui.add_space(16.0);
             // H5 .ab-rule：6px 高、上下各一条 card-line 细线（双线分隔）
             let (rrect, _) = ui.allocate_exact_size(egui::vec2(avail, 6.0), Sense::hover());
@@ -2086,12 +2088,9 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             // ── 组织者（H5 .sh-org：accent-soft 卡 + 名称行 + 44px 圆角 logo + 描述）──
             if !ev.organizer.is_empty() {
                 y2 += 14.0;
-                // ORG_SEED 同款：组织者名 → logo（去空格匹配）
+                // ORG_SEED 同款：组织者名 → logo（去空格匹配）；内嵌资源落地缓存目录
                 let logo_uri = if ev.organizer.replace(' ', "") == "丰盛华人浸信会" {
-                    Some(format!(
-                        "file:///{}/icons/logo.png",
-                        env!("CARGO_MANIFEST_DIR").replace('\\', "/")
-                    ))
+                    crate::data::asset_uri("logo.png", include_bytes!("../icons/logo.png"))
                 } else {
                     None
                 };
