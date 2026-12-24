@@ -667,15 +667,20 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
 }
 
 /// 主日节目单（ui::prog_rows 需要 Worship map——通过全局静态注入，避免把 app 拉进 share）
-static WORSHIP: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+/// Mutex 而非 OnceLock：磁盘缓存先 set、网络刷新后 set 覆盖，两次都要生效
+static WORSHIP: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+    std::sync::Mutex::new(None);
 
 pub fn set_worship(m: std::collections::HashMap<String, String>) {
-    let _ = WORSHIP.set(m);
+    if let Ok(mut g) = WORSHIP.lock() {
+        *g = Some(m);
+    }
 }
 
 #[allow(clippy::type_complexity)]
 fn app_worship(key: &str) -> Option<(String, Vec<crate::ui::ProgRow>)> {
-    WORSHIP.get()?.get(key).map(|t| crate::ui::prog_rows(t))
+    let g = WORSHIP.lock().ok()?;
+    g.as_ref()?.get(key).map(|t| crate::ui::prog_rows(t))
 }
 
 /// 分享入口：生成卡片 PNG → 图片进剪贴板（H5 桌面「复制图片去微信粘贴」同路径）
