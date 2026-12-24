@@ -352,11 +352,8 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                         .and_then(serde_json::Value::as_str)
                 })
                 == Some("cancelled");
-            // 已取消场次直接不渲染（整系列取消或单场 _repeat_data 取消），
-            // 不显示「已取消」标记——列表随之消失
-            if cx_all || ri_cancelled {
-                continue;
-            }
+            // 取消场保留渲染（H5 口径）：徽章+划线+降透明由 UI 层按 cancelled 标记处理，
+            // 统计上计入「已结束」（mprog/monthCounts 同口径）
             out.push(Event {
                 id: format!("{id}_{i}"),
                 start: s,
@@ -543,8 +540,8 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_occurrences_are_not_rendered() {
-        // 整系列取消（event_status）与单场取消（ri_status）都不出现在列表里
+    fn cancelled_occurrences_keep_rendering_with_flag() {
+        // H5 口径：取消场保留渲染（UI 显示徽章/划线/降透明），cancelled 标记透传给统计与 UI
         let text = r#"{"events":{
             "10":{"start":1798158600,"end":1798158600,"name":"整系列取消","event_status":"cancelled",
                   "repeats":[[1798158600,1798191600]]},
@@ -555,11 +552,17 @@ mod tests {
                   "repeats":[[1798158600,1798191600]]}
         }}"#;
         let evs = parse(text).expect("parse");
-        assert!(
-            evs.iter().all(|e| e.id != "10_0" && e.id != "20_0"),
-            "cancelled must be skipped"
-        );
-        assert_eq!(evs.iter().filter(|e| e.id == "30_0").count(), 1);
+        let cx10 = evs
+            .iter()
+            .find(|e| e.id == "10_0")
+            .expect("series-cancelled kept");
+        let cx20 = evs
+            .iter()
+            .find(|e| e.id == "20_0")
+            .expect("ri-cancelled kept");
+        let ok30 = evs.iter().find(|e| e.id == "30_0").expect("normal kept");
+        assert!(cx10.cancelled && cx20.cancelled, "cancelled flag set");
+        assert!(!ok30.cancelled, "normal event unflagged");
     }
 
     #[test]
