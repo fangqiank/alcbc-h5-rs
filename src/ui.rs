@@ -2697,40 +2697,77 @@ pub(crate) enum ProgRow {
 
 /// H5 progRows：首行=讲道人；「事项 时间 · 角色 人员」拆表；场地及预备拆条缩进；
 /// 题目行 accent；圣餐行 muted。
+/// 容错（2026-12-27 Leah 事故）：wp-admin 文本框把软换行固化成硬折行，
+/// 以空白开头的续行拼回上一条，人名/半截事项不再散架成新行。
 pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
-    let mut lines = prog.lines();
-    let first = lines.next().unwrap_or_default().to_owned();
+    let mut merged: Vec<String> = Vec::new();
+    for ln in prog.lines() {
+        let cont = ln.starts_with(' ') || ln.starts_with('\t');
+        if cont && !merged.is_empty() {
+            let last = merged.last_mut().expect("checked non-empty");
+            last.push(' ');
+            last.push_str(ln.trim());
+        } else {
+            merged.push(ln.to_owned());
+        }
+    }
+    let mut lines = merged.into_iter();
+    let first = lines.next().unwrap_or_default().trim().to_owned();
     let mut rows = Vec::new();
     for raw in lines {
         let ln = raw.trim();
         if ln.is_empty() {
             continue;
         }
-        // 找「H:MM - H:MM」时间段（支持 - 与 –）
+        // 找「H:MM - H:MM」时间段（支持 - 与 –；H:MM 与 HH:MM 都认，对齐 H5 正则 \d{1,2}）
         let b = ln.as_bytes();
+        // i 处是否是时间开头，返回该时间字节数（1-2 位小时 + : + 2 位分）
+        let time_len = |i: usize| -> Option<usize> {
+            if i >= b.len() || !b[i].is_ascii_digit() {
+                return None;
+            }
+            if i > 0 && b[i - 1].is_ascii_digit() {
+                return None; // 不吃 HH 的后半
+            }
+            let mut h = i;
+            while h < b.len() && b[h].is_ascii_digit() && h - i < 2 {
+                h += 1;
+            }
+            if h == i || h >= b.len() || b[h] != b':' {
+                return None;
+            }
+            let m = h + 1;
+            if m + 2 <= b.len() && b[m].is_ascii_digit() && b[m + 1].is_ascii_digit() {
+                Some(h + 3 - i)
+            } else {
+                None
+            }
+        };
         let mut span: Option<(usize, usize)> = None;
-        for i in 0..b.len().saturating_sub(4) {
-            if b[i].is_ascii_digit()
-                && b[i + 1] == b':'
-                && b[i + 2].is_ascii_digit()
-                && b[i + 3].is_ascii_digit()
-            {
-                // 已命中 h:mm，向后找分隔与第二个时间
-                let mut j = i + 4;
-                while j < b.len() && (b[j] == b' ' || b[j] == b'-') {
+        for i in 1..b.len() {
+            // H5 正则要求事项非空（(.+?)\s+），行首直接是时间不成表
+            if let Some(l1) = time_len(i) {
+                let mut j = i + l1;
+                while j < b.len() && b[j] == b' ' {
                     j += 1;
                 }
-                if j >= b.len() + 1 && j >= 5 {
-                    let s2 = &ln[j..];
-                    let bd = s2.as_bytes();
-                    if bd.first().map_or(false, |c| c.is_ascii_digit())
-                        && bd.get(1) == Some(&b':')
-                        && bd.get(2).map_or(false, |c| c.is_ascii_digit())
-                        && bd.get(3).map_or(false, |c| c.is_ascii_digit())
-                    {
-                        span = Some((i, j + 5));
-                        break;
-                    }
+                // 分隔符：'-' 或 '–'(E2 80 93)
+                let dash = j < b.len()
+                    && (b[j] == b'-'
+                        || (b[j] == 0xE2
+                            && j + 2 < b.len()
+                            && b[j + 1] == 0x80
+                            && b[j + 2] == 0x93));
+                if !dash {
+                    continue;
+                }
+                j += if b[j] == b'-' { 1 } else { 3 };
+                while j < b.len() && b[j] == b' ' {
+                    j += 1;
+                }
+                if let Some(l2) = time_len(j) {
+                    span = Some((i, j + l2));
+                    break;
                 }
             }
         }
@@ -2816,3 +2853,45 @@ pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
 }
 
 // H5 buildICS 桌面等价：已上提为服务层 data::build_ics（GUI 与 CLI 共用）
+
+#[cfg(test)]
+mod prog_tests {
+    use super::*;
+
+    #[test]
+    fn prog_rows_joins_wrapped_continuation_lines() {
+        // 2026-12-27 Leah 事故：wp-admin 粘贴固化软换行，续行以空格开头
+        let prog = "讲道 Allan 牧师\n题目《待定》\n儿童主日学\n 14:15-16:30 · Judy\n\
+                    成人主日学 14:00-15:00 ·\n Frank\n\
+                    场地及预备：竖牌 Jerry · 清洁 车弟兄 / 晓红 /\n Leah · 茶歇 June / Leah";
+        let (first, rows) = prog_rows(prog);
+        assert_eq!(first, "讲道 Allan 牧师");
+        assert!(
+            rows.iter().any(|r| matches!(r,
+                ProgRow::Table { item, who, .. } if item == "儿童主日学" && who == "Judy")),
+            "儿童主日学行拼回：Judy 归位"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, ProgRow::Table { who, .. } if who == "Frank")),
+            "Frank 拼回上一条"
+        );
+        let fulls: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                ProgRow::Full { txt, .. } => Some(txt.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            fulls
+                .iter()
+                .any(|t| t.contains("清洁 车弟兄 / 晓红 / Leah")),
+            "Leah 归清洁"
+        );
+        assert!(
+            fulls.iter().all(|t| !t.starts_with("Leah ·")),
+            "无散架的 Leah 行"
+        );
+    }
+}
