@@ -34,7 +34,32 @@ fn hash_uri(uri: &str) -> String {
 }
 
 fn img_dir() -> Option<std::path::PathBuf> {
-    crate::data::cache_dir().map(|d| d.join("img"))
+    let dir = crate::data::cache_dir().map(|d| d.join("img"))?;
+    sweep_orphans(&dir);
+    Some(dir)
+}
+
+/// 首次访问清一次孤儿缓存（>180 天未修改；换 Rust 版 DefaultHasher 失效的旧图）
+fn sweep_orphans(dir: &std::path::Path) {
+    use std::sync::OnceLock;
+    static DONE: OnceLock<()> = OnceLock::new();
+    if DONE.set(()).is_err() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(180 * 86_400);
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(|t| t < cutoff)
+            .unwrap_or(false);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn read_disk(uri: &str) -> Option<Vec<u8>> {
@@ -46,7 +71,7 @@ fn read_disk(uri: &str) -> Option<Vec<u8>> {
 fn write_disk(uri: &str, bytes: &[u8]) {
     if let Some(dir) = img_dir() {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join(hash_uri(uri)), bytes);
+        let _ = crate::data::atomic_write(&dir.join(hash_uri(uri)), bytes);
     }
 }
 

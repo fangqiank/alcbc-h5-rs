@@ -105,11 +105,11 @@ pub fn agent_md() -> String {
     s.push_str("  - `--open-event <id>` 启动后直接打开活动详情\n");
     s.push_str("  - `--play <序号|标题>` 启动后播放讲道（序号为 query-sermons 顺序，1 起）\n\n");
     s.push_str("## 全局约定\n\n");
-    s.push_str("- 所有命令支持 `--json`：stdout 严格 JSON；进度/警告日志走 stderr\n");
-    s.push_str("- 退出码：`0` 成功 · `2` 参数错误 · `3` 结果歧义需人工选择 · `4` 资源不存在/网络不可达 · `5` I/O 错误\n");
+    s.push_str("- 数据类命令（`query-*` / `export-ics`）支持 `--json`：stdout 严格 JSON；进度/警告日志走 stderr\n");
+    s.push_str("- 退出码：`0` 成功 · `2` 参数错误 · `4` 资源不存在/网络不可达 · `5` I/O 错误\n");
     s.push_str("- 写操作护栏：先 `--dry-run` 看预览，实际执行必须显式 `--yes`；每次落盘追加一行 JSON 操作日志（`%TEMP%/alcbc-cli.log`）\n");
     s.push_str(
-        "- 网络失败输出 `{\"error\": \"...\"}` 并退出码 4；数据拉取直连失败自动回落本地代理\n\n",
+        "- 网络失败以退出码 4 结束：`--json` 时 stdout 为 `{\"error\": \"...\"}`，缺省为 stderr 人类可读行\n\n",
     );
     s.push_str("## 命令\n");
     for c in COMMANDS {
@@ -200,8 +200,12 @@ fn usage_exit(msg: &str) -> i32 {
     EXIT_USAGE
 }
 
-fn offline_exit(e: &str) -> i32 {
-    println!("{}", serde_json::json!({ "error": e }));
+fn offline_exit(e: &str, json: bool) -> i32 {
+    if json {
+        println!("{}", serde_json::json!({ "error": e }));
+    } else {
+        eprintln!("网络错误: {e}");
+    }
     EXIT_MISSING
 }
 
@@ -252,7 +256,7 @@ fn cmd_query_events(args: &[String]) -> i32 {
     }
     let evs = match data::fetch_all() {
         Ok(v) => v,
-        Err(e) => return offline_exit(&e),
+        Err(e) => return offline_exit(&e, json),
     };
     let items: Vec<serde_json::Value> = evs
         .iter()
@@ -298,7 +302,7 @@ fn cmd_query_sermons(args: &[String]) -> i32 {
     }
     let list = match data::fetch_sermons() {
         Ok(v) => v,
-        Err(e) => return offline_exit(&e),
+        Err(e) => return offline_exit(&e, json),
     };
     let items: Vec<serde_json::Value> = list
         .iter()
@@ -339,7 +343,7 @@ fn cmd_query_worship(args: &[String]) -> i32 {
     }
     let map = match data::fetch_worship() {
         Ok(v) => v,
-        Err(e) => return offline_exit(&e),
+        Err(e) => return offline_exit(&e, json),
     };
     let mut keys: Vec<&String> = map.keys().collect();
     keys.sort();
@@ -381,7 +385,7 @@ fn cmd_export_ics(args: &[String]) -> i32 {
     }
     let evs = match data::fetch_all() {
         Ok(v) => v,
-        Err(e) => return offline_exit(&e),
+        Err(e) => return offline_exit(&e, json),
     };
     let Some(ev) = evs.iter().find(|e| e.id == id) else {
         println!(

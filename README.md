@@ -2,7 +2,7 @@
 
 丰盛教会动态 桌面版 — 用 Rust/egui 原生重写的 ALCBC H5 应用（无 WebView）。
 
-对齐目标是 [alcbc-h5](https://github.com/)（线上 H5：cal.livemessenger.win；alcbc-tauri 即其 WebView 壳）的功能与界面：数据同源、样式逐值复刻。
+对齐目标是 [alcbc-h5](https://github.com/fangqiank/alcbc-h5)（线上 H5：cal.livemessenger.win；alcbc-tauri 即其 WebView 壳）的功能与界面：数据同源、样式逐值复刻。
 
 ![架构](architecture.svg)
 
@@ -62,4 +62,3 @@ cargo test                   # 解析 + 网络续传测试
 | `src/audio.rs` | SPSC Ring + symphonia 流式解码 + fastframe 输出 |
 | `src/theme.rs` | H5 调色板（暗/亮双套） |
 | `src/calendar.rs` | 固定 UTC-6 时区与民用历 |
-| `examples/audio_probe.rs` | 无头音频管线探针（设备 + 解码 + 非静音断言） |

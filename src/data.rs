@@ -64,6 +64,22 @@ pub(crate) fn read_cache(name: &str) -> Option<String> {
     std::fs::read_to_string(path).ok().filter(|s| !s.is_empty())
 }
 
+/// 原子写：临时文件 + rename，中途崩溃不留半截缓存文件
+pub(crate) fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .map_or_else(|| "tmp".to_string(), |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 /// 内嵌资源（include_bytes 编进二进制）落地缓存目录后给 file:// URI——
 /// 安装包机器上没有 CARGO_MANIFEST_DIR，编译期路径的 fs::read/file:// 全会失效。
 /// 失败返回 None（调用方降级为不显示，仅影响外观）
@@ -72,7 +88,7 @@ pub(crate) fn asset_uri(name: &str, bytes: &[u8]) -> Option<String> {
     std::fs::create_dir_all(&dir).ok()?;
     let p = dir.join(name);
     if !p.exists() {
-        std::fs::write(&p, bytes).ok()?;
+        atomic_write(&p, bytes).ok()?;
     }
     Some(format!("file://{}", p.to_str()?.replace('\\', "/")))
 }
@@ -80,7 +96,7 @@ pub(crate) fn asset_uri(name: &str, bytes: &[u8]) -> Option<String> {
 pub(crate) fn write_cache(name: &str, text: &str) {
     if let Some(dir) = cache_dir() {
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join(name), text);
+        let _ = atomic_write(&dir.join(name), text.as_bytes());
     }
 }
 
