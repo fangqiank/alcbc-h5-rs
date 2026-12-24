@@ -412,43 +412,34 @@ impl ResumableStream {
 
     fn connect(&mut self) -> Result<Box<dyn std::io::Read + Send + Sync>, String> {
         use std::io::Read as _;
-        let mut last = String::new();
-        for px in [None, Some("http://127.0.0.1:7897")] {
-            let mut cb = ureq::Agent::config_builder()
-                .timeout_global(Some(std::time::Duration::from_secs(60)));
-            if let Some(p) = px {
-                if let Ok(proxy) = ureq::Proxy::new(p) {
-                    cb = cb.proxy(Some(proxy));
-                }
-            }
-            let agent = cb.build().new_agent();
-            let mut req = agent.get(&self.url);
-            if self.pos > 0 {
-                req = req.header("Range", &format!("bytes={}-", self.pos));
-            }
-            match req.call() {
-                Ok(mut res) => {
-                    // 续传时服务器必须真的支持 Range（200 = 无视 Range，重头发）
-                    if self.pos > 0 && res.status() != 206 {
-                        last = format!("range not honored ({})", res.status());
-                        continue;
-                    }
-                    if self.total == u64::MAX {
-                        if let Some(v) = res
-                            .headers()
-                            .get("content-length")
-                            .and_then(|h| h.to_str().ok())
-                            .and_then(|v| v.parse::<u64>().ok())
-                        {
-                            self.total = self.pos + v;
-                        }
-                    }
-                    return Ok(Box::new(res.into_body().into_reader()));
-                }
-                Err(e) => last = e.to_string(),
-            }
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(60)))
+            .build()
+            .new_agent();
+        let mut req = agent.get(&self.url);
+        if self.pos > 0 {
+            req = req.header("Range", &format!("bytes={}-", self.pos));
         }
-        Err(last)
+        match req.call() {
+            Ok(mut res) => {
+                // 续传时服务器必须真的支持 Range（200 = 无视 Range，重头发）
+                if self.pos > 0 && res.status() != 206 {
+                    return Err(format!("range not honored ({})", res.status()));
+                }
+                if self.total == u64::MAX {
+                    if let Some(v) = res
+                        .headers()
+                        .get("content-length")
+                        .and_then(|h| h.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                    {
+                        self.total = self.pos + v;
+                    }
+                }
+                Ok(Box::new(res.into_body().into_reader()))
+            }
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
 

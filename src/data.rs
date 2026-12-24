@@ -174,35 +174,24 @@ pub fn spawn_worship(sender: Sender<FetchMsg>) {
     });
 }
 
-/// 统一 HTTP GET：直连失败时回落本地代理（开发机 Clash 惯例端口；未监听则秒失败，
-/// 返回直连原错误，发布机上等价于纯直连）。
+/// 统一 HTTP GET：纯直连（代理回落已删——发布版不依赖开发机环境）。
 pub(crate) fn http_get(url: &str, timeout_secs: u64, cap: usize) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
-    let mut last = String::new();
-    let proxies: [Option<&str>; 2] = [None, Some("http://127.0.0.1:7897")];
-    for px in proxies {
-        let mut cb = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)));
-        if let Some(p) = px {
-            match ureq::Proxy::new(p) {
-                Ok(proxy) => cb = cb.proxy(Some(proxy)),
-                Err(_) => continue,
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(timeout_secs)))
+        .build()
+        .new_agent();
+    match agent.get(url).call() {
+        Ok(mut res) => {
+            let mut body = res.into_body();
+            let mut v = Vec::new();
+            match body.into_reader().take(cap as u64).read_to_end(&mut v) {
+                Ok(_) => Ok(v),
+                Err(e) => Err(format!("read: {e}")),
             }
         }
-        let agent = cb.build().new_agent();
-        match agent.get(url).call() {
-            Ok(mut res) => {
-                let mut body = res.into_body();
-                let mut v = Vec::new();
-                match body.into_reader().take(cap as u64).read_to_end(&mut v) {
-                    Ok(_) => return Ok(v),
-                    Err(e) => last = format!("read: {e}"),
-                }
-            }
-            Err(e) => last = e.to_string(),
-        }
+        Err(e) => Err(e.to_string()),
     }
-    Err(last)
 }
 
 fn fetch_json(url: &str) -> Result<serde_json::Value, String> {
