@@ -2272,7 +2272,7 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
         for e in v.iter() {
             if calendar::key_of(e.start).starts_with(&pre) {
                 tot += 1;
-                if now > e.end {
+                if e.cancelled || now > e.end { // H5 口径：取消场视为已了结
                     done += 1;
                 } else if now >= e.start {
                     live += 1;
@@ -2284,60 +2284,127 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
         return;
     }
     let pct = (done * 100 / tot) as f32;
-    ui.add_space(34.0); // H5 .sp-tip:bottom 100%+8px——气泡 26px + 净空 8px
-    // 轨道（H5 .sp-track: 12px 高 radius 6）+ 气泡（48×26 radius 4）
-    let track_w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(track_w, 12.0), Sense::hover());
-    ui.painter().rect_filled(rect, 6.0, c.outline);
-    let fill_w = (track_w * pct / 100.0).max(8.0);
-    ui.painter().rect_filled(
-        egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, 12.0)),
-        6.0,
-        c.accent,
-    );
-    // 气泡（贴边钳制：≤5% 贴左缘、≥95% 贴右缘，中间按中心）
-    let bubble = format!("{}%", pct as i32);
-    let bw = 48.0;
-    let cx = if pct >= 95.0 {
-        rect.right() - bw / 2.0
-    } else if pct <= 5.0 {
-        rect.left() + bw / 2.0
+    // ── 圆环进度（对齐 H5 v278：拟物盘面 + 珊瑚渐变粗弧 + 中心百分比细字；
+    //    12 点偏左 8° 起逆时针，弧厚≈盘径 22%，与参考图同几何）
+    ui.add_space(16.0);
+    let ring_r = 75.0_f32;
+    // 水平居中（H5 .mprog{align-items:center}；egui 默认左对齐）
+    let rrect = ui
+        .with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+            ui.allocate_exact_size(egui::vec2(ring_r * 2.0, ring_r * 2.0), Sense::hover())
+                .0
+        })
+        .inner;
+    let ctr = rrect.center();
+    let p = ui.painter().clone();
+
+    // 盘面：同心圆近似 radial-gradient（H5: #fff 49%→#e8eaee 55%→#ccd0d5 82%→#e4e7ea 92%→#fff 97%）
+    let (rim, band_mid, band_hi, band_lo, disc_center) = if c.dark {
+        (
+            c.surface,
+            Color32::from_rgb(0x36, 0x2C, 0x24), // 55% / 92%
+            Color32::from_rgb(0x46, 0x39, 0x31), // 82%
+            c.surface,                           // 49% 内圆
+            c.surface,
+        )
     } else {
-        rect.left() + fill_w
+        (
+            Color32::WHITE,
+            Color32::from_rgb(0xE8, 0xEA, 0xEE), // 55%
+            Color32::from_rgb(0xCC, 0xD0, 0xD5), // 82%
+            Color32::WHITE,                      // 49% 内圆
+            Color32::WHITE,
+        )
     };
-    let brect = egui::Rect::from_center_size(
-        egui::pos2(cx, rect.top() - 8.0 - 13.0),
-        egui::vec2(bw, 26.0),
-    );
-    let p = ui.painter();
-    p.rect_filled(brect, 4.0, c.accent); // H5 .sp-tip radius 4（近方形小气泡）
-    // 小尾巴：下指三角 12×6（.sp-tip::after；贴边时尾巴也钳在气泡内）
-    let (tw, th) = (12.0, 6.0);
-    let tx = if pct >= 95.0 {
-        brect.right() - 1.0 - tw / 2.0 // .sp-tip.edge-r::after{right:1px}
-    } else if pct <= 5.0 {
-        brect.left() + 8.0 + tw / 2.0 // .sp-tip.edge-l::after{left:8px}
+    p.circle_filled(ctr, ring_r, rim);
+    p.circle_filled(ctr, ring_r * 0.92, band_mid);
+    p.circle_filled(ctr, ring_r * 0.82, band_hi);
+    p.circle_filled(ctr, ring_r * 0.55, band_lo);
+    p.circle_filled(ctr, ring_r * 0.49, disc_center);
+    if c.dark {
+        // 暗色规则05：阴影失效改细边框承担分区
+        p.add(egui::Shape::Circle(egui::epaint::CircleShape {
+            center: ctr,
+            radius: ring_r - 0.5,
+            fill: Color32::TRANSPARENT,
+            stroke: Stroke::new(1.0, c.card_line),
+        }));
+    }
+
+    // 珊瑚弧：渐变沿弧从顶帽(浅)到端帽(深)，圆角端帽；阴影用 3 层偏移低透明副本近似模糊
+    if pct > 0.0 {
+        let (r_mid, half_w) = (53.75_f32, 16.25_f32); // 弧带中线/半厚（H5 r43±13 ×1.25）
+        let a0 = -98.0_f32.to_radians();
+        let sweep = pct as f32 / 100.0 * std::f32::consts::TAU;
+        let (c_light, c_deep) = (
+            Color32::from_rgb(0xF8, 0x8E, 0x6C),
+            Color32::from_rgb(0xF1, 0x56, 0x52),
+        );
+        let mix = |a: Color32, b: Color32, t: f32| -> Color32 {
+            let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+            Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), 255)
+        };
+        let shadow_col = |al: f32| {
+            let m = |v: u8| ((v as f32 * al) as u8);
+            Color32::from_rgba_premultiplied(m(0xA8), m(0x44), m(0x3A), m(0xFF))
+        };
+        let ribbon = |p: &egui::Painter, dy: f32, col_at: &dyn Fn(f32) -> Color32| {
+            let mut mesh = egui::Mesh::default();
+            let n = 72usize;
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let a = a0 - sweep * t; // 逆时针：角度递减
+                let (dx, dyv) = (a.cos(), a.sin());
+                let col = col_at(t);
+                mesh.colored_vertex(
+                    egui::pos2(ctr.x + (r_mid + half_w) * dx, ctr.y + dy + (r_mid + half_w) * dyv),
+                    col,
+                );
+                mesh.colored_vertex(
+                    egui::pos2(ctr.x + (r_mid - half_w) * dx, ctr.y + dy + (r_mid - half_w) * dyv),
+                    col,
+                );
+                if i > 0 {
+                    let b = (i * 2) as u32;
+                    mesh.add_triangle(b - 2, b - 1, b);
+                    mesh.add_triangle(b - 1, b + 1, b);
+                }
+            }
+            p.add(egui::Shape::mesh(mesh));
+            // 圆角端帽：弧两端各补一个半径=半厚的圆
+            let (a1, c0, c1) = (a0 - sweep, col_at(0.0), col_at(1.0));
+            p.circle_filled(
+                egui::pos2(ctr.x + r_mid * a0.cos(), ctr.y + dy + r_mid * a0.sin()),
+                half_w,
+                c0,
+            );
+            p.circle_filled(
+                egui::pos2(ctr.x + r_mid * a1.cos(), ctr.y + dy + r_mid * a1.sin()),
+                half_w,
+                c1,
+            );
+        };
+        for (dy, al) in [(4.0, 0.07), (7.0, 0.075), (10.0, 0.075)] {
+            let s = shadow_col(al);
+            ribbon(&p, dy, &|_| s);
+        }
+        ribbon(&p, 0.0, &|t| mix(c_light, c_deep, t));
+    }
+
+    // 中心百分比（H5 v278：21px 细体灰）
+    let pct_col = if c.dark {
+        c.secondary
     } else {
-        brect.center().x
+        Color32::from_rgb(0x7F, 0x83, 0x88)
     };
-    let ty = brect.bottom(); // top:100%
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(tx - tw / 2.0, ty),
-            egui::pos2(tx + tw / 2.0, ty),
-            egui::pos2(tx, ty + th),
-        ],
-        c.accent,
-        Stroke::NONE,
-    ));
     p.text(
-        brect.center(),
+        ctr,
         Align2::CENTER_CENTER,
-        bubble,
-        FontId::proportional(12.0),
-        c.on_accent,
+        format!("{}%", pct as i32),
+        FontId::proportional(21.0),
+        pct_col,
     );
-    ui.add_space(4.0);
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("已结束: ").size(12.0).color(c.secondary));
         ui.label(RichText::new(done.to_string()).strong().size(12.0).color(c.accent));
