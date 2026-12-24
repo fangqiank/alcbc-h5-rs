@@ -419,6 +419,46 @@ fn strip_html(s: &str) -> String {
     out.trim().to_owned()
 }
 
+/// 卡尔加里墙上时间（固定 UTC-6，与 H5 同口径）→ RFC5545 漂浮时间（无 Z 后缀）：
+/// 非 MST 时区的设备导入日历不会被换算成当地时间
+fn ics_wall(ts: i64) -> String {
+    let days = (ts - 6 * 3600).div_euclid(86_400);
+    let secs = (ts - 6 * 3600).rem_euclid(86_400);
+    let (y, m, d) = crate::calendar::civil_from_days(days);
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}",
+        y,
+        m,
+        d,
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// RFC5545 文本值转义：反斜杠 / 分号 / 逗号 / 换行
+fn ics_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace(';', "\\;")
+        .replace(',', "\\,")
+        .replace('\n', "\\n")
+}
+
+/// RFC5545 长行折叠：超 75 字节按 CRLF+空格 续行（UTF-8 在字符边界切，不劈字）
+fn ics_fold(line: &str) -> String {
+    let mut out = String::new();
+    let mut oct = 0usize;
+    for ch in line.chars() {
+        if oct > 0 && oct + ch.len_utf8() > 75 {
+            out.push_str("\r\n ");
+            oct = 1;
+        }
+        out.push(ch);
+        oct += ch.len_utf8();
+    }
+    out
+}
+
 /// 添加到日历：事件 → RFC5545 ICS 文本（服务层函数，GUI「添加到日历」与 CLI export-ics 共用）
 #[must_use]
 pub fn build_ics(ev: &Event) -> String {
@@ -439,27 +479,25 @@ pub fn build_ics(ev: &Event) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    format!(
-        "BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//ALCBC//H5//CN
-BEGIN:VEVENT
-UID:alcbc-{}@abundantlifecbc.org
-DTSTAMP:{}
-DTSTART:{}
-DTEND:{}
-SUMMARY:{}
-LOCATION:{}
-END:VEVENT
-END:VCALENDAR
-",
-        ev.id,
-        utc(now),
-        utc(ev.start),
-        utc(ev.end),
-        ev.title.replace('\n', " "),
-        ev.location.replace('\n', " ")
-    )
+    let mut out = String::new();
+    for (k, v) in [
+        ("BEGIN", "VCALENDAR"),
+        ("VERSION", "2.0"),
+        ("PRODID", "-//ALCBC//H5//CN"),
+        ("BEGIN", "VEVENT"),
+        ("UID", &format!("alcbc-{}@abundantlifecbc.org", ev.id)),
+        ("DTSTAMP", &utc(now)), // DTSTAMP 必须 UTC；起止时间用漂浮墙上时间
+        ("DTSTART", &ics_wall(ev.start)),
+        ("DTEND", &ics_wall(ev.end)),
+        ("SUMMARY", &ics_escape(&ev.title)),
+        ("LOCATION", &ics_escape(&ev.location)),
+        ("END", "VEVENT"),
+        ("END", "VCALENDAR"),
+    ] {
+        out.push_str(&ics_fold(&format!("{k}:{v}")));
+        out.push_str("\r\n");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -501,5 +539,45 @@ mod tests {
         let evs = parse(text).expect("parse");
         assert!(evs.iter().all(|e| e.id != "10_0" && e.id != "20_0"), "cancelled must be skipped");
         assert_eq!(evs.iter().filter(|e| e.id == "30_0").count(), 1);
+    }
+
+    #[test]
+    fn ics_escape_and_fold() {
+        assert_eq!(ics_escape("A,B;C\\D\nE"), "A\\,B\\;C\\\\D\\nE");
+        // 75 字节上限：折叠续行以 CRLF+空格 开头，且不劈多字节字符
+        let long = format!("标{}", "字".repeat(60)); // 3 + 180 字节，全多字节
+        let folded = ics_fold(&format!("SUMMARY:{long}"));
+        assert!(folded.lines().all(|l| l.len() <= 75 || l.ends_with('\r')));
+        for l in folded.split("\r\n") {
+            assert!(l.len() <= 76, "folded line over limit: {} bytes", l.len());
+            assert!(std::str::from_utf8(l.as_bytes()).is_ok(), "fold split a char");
+        }
+    }
+
+    #[test]
+    fn ics_floating_calgary_time() {
+        // ts=0 → UTC 1970-01-01T00:00Z → 卡尔加里墙上 1969-12-31T18:00（固定 UTC-6），无 Z
+        assert_eq!(ics_wall(0), "19691231T180000");
+        let ev = Event {
+            id: "x".into(),
+            start: 0,
+            end: 3600,
+            title: "A,B;C\\D\nE".into(),
+            subtitle: String::new(),
+            color: egui::Color32::BLACK,
+            location: String::new(),
+            organizer: String::new(),
+            organizer_desc: String::new(),
+            mode: String::new(),
+            cancelled: false,
+            hide_endtime: false,
+            image: String::new(),
+            rd: String::new(),
+        };
+        let ics = build_ics(&ev);
+        assert!(ics.contains("DTSTART:19691231T180000\r\n"), "floating DTSTART");
+        assert!(ics.contains("SUMMARY:A\\,B\\;C\\\\D\\nE"), "escaped SUMMARY");
+        assert!(ics.ends_with("END:VCALENDAR\r\n"), "CRLF line endings");
+        assert!(!ics.contains("DTSTART:1970"), "no UTC-converted start");
     }
 }
