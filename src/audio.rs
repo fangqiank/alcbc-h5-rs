@@ -35,10 +35,6 @@ impl Ring {
             r: AtomicUsize::new(0),
         })
     }
-    fn reset(&self) {
-        self.w.store(0, Ordering::Release);
-        self.r.store(0, Ordering::Release);
-    }
     fn len(&self) -> usize {
         self.w.load(Ordering::Acquire).wrapping_sub(self.r.load(Ordering::Acquire))
     }
@@ -168,12 +164,11 @@ pub fn spawn() -> AudioHandle {
     let (tx, rx) = std::sync::mpsc::channel();
     let meta = Arc::new(AudioMeta::default());
     let meta_thread = meta.clone();
-    let ring = Ring::new();
     let frames: Frames = Arc::new(AtomicU64::new(0));
     let device_rate = Arc::new(AtomicU32::new(44_100));
     std::thread::Builder::new()
         .name("audio".into())
-        .spawn(move || service(rx, meta_thread, ring, frames, device_rate))
+        .spawn(move || service(rx, meta_thread, frames, device_rate))
         .expect("spawn audio thread");
     AudioHandle { cmd: tx, meta }
 }
@@ -181,7 +176,6 @@ pub fn spawn() -> AudioHandle {
 fn service(
     rx: Receiver<Cmd>,
     meta: Arc<AudioMeta>,
-    ring: Arc<Ring>,
     frames: Frames,
     device_rate: Arc<AtomicU32>,
 ) {
@@ -199,9 +193,9 @@ fn service(
         match rx.recv_timeout(std::time::Duration::from_millis(200)) {
             Ok(Cmd::Play { url, title, link }) => {
                 eprintln!("[audio] play: {title} <- {url}");
-                // 失效旧解码线程（代数 +1），复位缓冲与状态
+                // 失效旧解码线程（代数 +1）；ring 整体换新——旧解码线程持有的旧 ring
+                // 无人再读，随线程退出回收，service 不再与 push 并发写同一 SPSC
                 let cur_gen = meta.generation.fetch_add(1, Ordering::AcqRel) + 1;
-                ring.reset();
                 frames.store(0, Ordering::Release);
                 meta.position.store(0, Ordering::Release);
                 meta.duration.store(0, Ordering::Release);
@@ -210,36 +204,34 @@ fn service(
                 meta.loaded.store(true, Ordering::Release);
                 meta.paused.store(false, Ordering::Release);
                 meta.playing.store(true, Ordering::Release);
-                if output.is_none() {
-                    match Output::open(
-                        OutputOptions::default(),
-                        RingRender {
-                            ring: ring.clone(),
-                            channels: AtomicUsize::new(2),
-                            frames_played: frames.clone(),
-                            device_rate: device_rate.clone(),
-                        },
-                    ) {
-                        Ok(o) => {
-                            output = Some(o);
-                        }
-                        Err(e) => {
-                            *meta.title.lock().unwrap() = format!("音频设备打开失败：{e}");
-                            meta.playing.store(false, Ordering::Release);
-                            continue;
-                        }
+                // 每曲重开设备流：旧 ring 随旧流退役，新流挂新 ring（无共享可变状态）
+                output = None;
+                let ring = Ring::new();
+                match Output::open(
+                    OutputOptions::default(),
+                    RingRender {
+                        ring: ring.clone(),
+                        channels: AtomicUsize::new(2),
+                        frames_played: frames.clone(),
+                        device_rate: device_rate.clone(),
+                    },
+                ) {
+                    Ok(o) => {
+                        output = Some(o);
+                    }
+                    Err(e) => {
+                        *meta.title.lock().unwrap() = format!("音频设备打开失败：{e}");
+                        meta.playing.store(false, Ordering::Release);
+                        continue;
                     }
                 }
-                if let Some(o) = output.as_mut() {
-                    o.resume();
-                }
                 // 解码挪独立线程：service 循环保持响应暂停/停止/换曲
-                let (ring2, meta2, rate2, frames2) =
-                    (ring.clone(), meta.clone(), device_rate.clone(), frames.clone());
+                let (meta2, rate2, frames2) =
+                    (meta.clone(), device_rate.clone(), frames.clone());
                 std::thread::Builder::new()
                     .name("decode".into())
                     .spawn(move || {
-                        if let Err(e) = decode_stream(&url, &ring2, &meta2, &rate2, &frames2, cur_gen) {
+                        if let Err(e) = decode_stream(&url, &ring, &meta2, &rate2, &frames2, cur_gen) {
                             eprintln!("[audio] decode failed: {e}");
                             *meta2.title.lock().unwrap() = format!("解码失败：{e}");
                         }
@@ -264,10 +256,7 @@ fn service(
             }
             Ok(Cmd::Stop) => {
                 meta.generation.fetch_add(1, Ordering::AcqRel); // 失效解码线程
-                ring.reset();
-                if let Some(o) = output.as_mut() {
-                    o.pause();
-                }
+                output = None; // 关流释放设备；旧 ring 归旧解码线程，随其退出回收
                 meta.paused.store(false, Ordering::Release);
                 meta.playing.store(false, Ordering::Release);
                 meta.loaded.store(false, Ordering::Release);
