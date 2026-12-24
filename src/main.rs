@@ -1,7 +1,10 @@
 //! ALCBC 教会动态 · 桌面对照原型（egui + fastframe-theme）
 //! 数据：EventOn REST 全量 → 客户端按月过滤（与 H5 同口径，固定卡尔加里 UTC-6）
 // 正式版编译为 GUI 子系统（双击不开黑框）；debug 保留控制台方便看日志
-#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod audio;
 mod calendar;
@@ -199,9 +202,7 @@ impl App {
                             .ok()
                             .filter(|n| (1..=arc.len()).contains(n))
                             .map(|n| arc[n - 1].clone())
-                            .or_else(|| {
-                                arc.iter().find(|s| s.title.contains(&spec)).cloned()
-                            });
+                            .or_else(|| arc.iter().find(|s| s.title.contains(&spec)).cloned());
                         match found {
                             Some(s) => {
                                 eprintln!("[cli] --play: {}", s.title);
@@ -273,14 +274,15 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
-        capture_ns_view(frame);
+        capture_ns_view(_frame);
         if !self.fonts_done {
             Self::install_fonts(ui.ctx());
             egui_extras::install_image_loaders(ui.ctx());
             // 自定义 http(s) loader（后注册先尝试）：磁盘缓存 + 代理回落，接管默认 EhttpLoader
-            ui.ctx().add_bytes_loader(std::sync::Arc::new(imgloader::DiskHttpLoader::default()));
+            ui.ctx()
+                .add_bytes_loader(std::sync::Arc::new(imgloader::DiskHttpLoader::default()));
             self.fonts_done = true;
         }
         self.poll();
@@ -310,7 +312,9 @@ impl eframe::App for App {
 
 /// 从内嵌 128x128.png 解码窗口图标（失败返回 None，仅影响外观）
 fn window_icon() -> Option<egui::IconData> {
-    let img = image::load_from_memory(include_bytes!("../icons/128x128.png")).ok()?.to_rgba8();
+    let img = image::load_from_memory(include_bytes!("../icons/128x128.png"))
+        .ok()?
+        .to_rgba8();
     let (w, h) = img.dimensions();
     Some(egui::IconData {
         width: w,
@@ -346,9 +350,9 @@ fn capture_ns_view(frame: &eframe::Frame) {
 
 #[cfg(target_os = "macos")]
 fn share_image(png: Vec<u8>) -> Result<(), String> {
+    use objc2::AnyThread;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::AnyThread;
     use objc2_app_kit::{NSImage, NSSharingServicePicker, NSView};
     use objc2_foundation::{NSArray, NSData, NSPoint, NSRect, NSRectEdge, NSSize};
 
@@ -360,10 +364,8 @@ fn share_image(png: Vec<u8>) -> Result<(), String> {
         let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
             return Err("分享图解码失败".into());
         };
-        let items =
-            NSArray::from_retained_slice(&[Retained::cast_unchecked::<AnyObject>(image)]);
-        let picker =
-            NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items);
+        let items = NSArray::from_retained_slice(&[Retained::cast_unchecked::<AnyObject>(image)]);
+        let picker = NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items);
         let rect = NSRect::new(
             NSPoint::new(view.frame().size.width / 2.0, 0.0),
             NSSize::new(1.0, 1.0),

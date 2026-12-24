@@ -118,7 +118,9 @@ pub fn spawn_sermons(sender: Sender<FetchMsg>) {
         let r = fetch_sermons_text().and_then(|t| {
             write_cache("sermons.json", &t);
             eprintln!("[sermons] fetched ok");
-            serde_json::from_str::<serde_json::Value>(&t).map(|j| sermons_from_json(&j)).map_err(|e| format!("bad json: {e}"))
+            serde_json::from_str::<serde_json::Value>(&t)
+                .map(|j| sermons_from_json(&j))
+                .map_err(|e| format!("bad json: {e}"))
         });
         match &r {
             Ok(v) => eprintln!("[sermons] {} items", v.len()),
@@ -172,7 +174,8 @@ fn fetch_sermons_text() -> Result<String, String> {
 pub fn spawn_worship(sender: Sender<FetchMsg>) {
     std::thread::spawn(move || {
         if let Some(text) = read_cache("worship.json") {
-            if let Ok(m) = serde_json::from_str::<std::collections::HashMap<String, String>>(&text) {
+            if let Ok(m) = serde_json::from_str::<std::collections::HashMap<String, String>>(&text)
+            {
                 eprintln!("[cache] worship 命中 {} 条（后台刷新中）", m.len());
                 let _ = sender.send(FetchMsg::Worship(Ok(m)));
             }
@@ -195,8 +198,8 @@ pub(crate) fn http_get(url: &str, timeout_secs: u64, cap: usize) -> Result<Vec<u
         .build()
         .new_agent();
     match agent.get(url).call() {
-        Ok(mut res) => {
-            let mut body = res.into_body();
+        Ok(res) => {
+            let body = res.into_body();
             let mut v = Vec::new();
             match body.into_reader().take(cap as u64).read_to_end(&mut v) {
                 Ok(_) => Ok(v),
@@ -255,8 +258,7 @@ pub(crate) fn fetch_all() -> Result<Vec<Event>, String> {
 /// H5 parseJSON 的 Rust 版：坏数据逐场跳过，绝不让单条坏记录拖垮整月。
 #[must_use]
 pub fn parse(text: &str) -> Result<Vec<Event>, String> {
-    let j: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("bad json: {e}"))?;
+    let j: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("bad json: {e}"))?;
     let evs = j
         .get("events")
         .and_then(serde_json::Value::as_object)
@@ -328,7 +330,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             .find_map(|k| e.get(*k).and_then(serde_json::Value::as_str))
             .unwrap_or_default()
             .to_owned();
-        let hide_endtime = e.get("evo_hide_endtime").and_then(serde_json::Value::as_str)
+        let hide_endtime = e
+            .get("evo_hide_endtime")
+            .and_then(serde_json::Value::as_str)
             == Some("yes");
 
         for (i, &(s, t)) in occurrences.iter().enumerate() {
@@ -382,7 +386,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                     .trim()
                     .to_owned(),
                 organizer_desc: strip_html(
-                    e.get("organizer_desc").and_then(serde_json::Value::as_str).unwrap_or_default(),
+                    e.get("organizer_desc")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default(),
                 ),
                 mode: mode.to_owned(),
                 cancelled: cx_all || ri_cancelled,
@@ -536,7 +542,6 @@ mod tests {
         crate::calendar::key_of(e.start)
     }
 
-
     #[test]
     fn cancelled_occurrences_are_not_rendered() {
         // 整系列取消（event_status）与单场取消（ri_status）都不出现在列表里
@@ -550,7 +555,10 @@ mod tests {
                   "repeats":[[1798158600,1798191600]]}
         }}"#;
         let evs = parse(text).expect("parse");
-        assert!(evs.iter().all(|e| e.id != "10_0" && e.id != "20_0"), "cancelled must be skipped");
+        assert!(
+            evs.iter().all(|e| e.id != "10_0" && e.id != "20_0"),
+            "cancelled must be skipped"
+        );
         assert_eq!(evs.iter().filter(|e| e.id == "30_0").count(), 1);
     }
 
@@ -563,7 +571,10 @@ mod tests {
         assert!(folded.lines().all(|l| l.len() <= 75 || l.ends_with('\r')));
         for l in folded.split("\r\n") {
             assert!(l.len() <= 76, "folded line over limit: {} bytes", l.len());
-            assert!(std::str::from_utf8(l.as_bytes()).is_ok(), "fold split a char");
+            assert!(
+                std::str::from_utf8(l.as_bytes()).is_ok(),
+                "fold split a char"
+            );
         }
     }
 
@@ -588,8 +599,14 @@ mod tests {
             rd: String::new(),
         };
         let ics = build_ics(&ev);
-        assert!(ics.contains("DTSTART:19691231T180000\r\n"), "floating DTSTART");
-        assert!(ics.contains("SUMMARY:A\\,B\\;C\\\\D\\nE"), "escaped SUMMARY");
+        assert!(
+            ics.contains("DTSTART:19691231T180000\r\n"),
+            "floating DTSTART"
+        );
+        assert!(
+            ics.contains("SUMMARY:A\\,B\\;C\\\\D\\nE"),
+            "escaped SUMMARY"
+        );
         assert!(ics.ends_with("END:VCALENDAR\r\n"), "CRLF line endings");
         assert!(!ics.contains("DTSTART:1970"), "no UTC-converted start");
     }

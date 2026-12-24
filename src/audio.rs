@@ -36,7 +36,9 @@ impl Ring {
         })
     }
     fn len(&self) -> usize {
-        self.w.load(Ordering::Acquire).wrapping_sub(self.r.load(Ordering::Acquire))
+        self.w
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.r.load(Ordering::Acquire))
     }
     fn push(&self, s: f32) {
         while self.len() >= RING_CAP - 1 {
@@ -70,7 +72,8 @@ struct RingRender {
 
 impl Render for RingRender {
     fn configure(&mut self, sample_rate: u32, channels: u16) {
-        self.channels.store(channels.max(1) as usize, Ordering::Release);
+        self.channels
+            .store(channels.max(1) as usize, Ordering::Release);
         if sample_rate > 0 {
             self.device_rate.store(sample_rate, Ordering::Release);
         }
@@ -100,12 +103,12 @@ type Frames = Arc<AtomicU64>;
 
 /// UI 可见的播放元数据（原子量免锁）
 pub struct AudioMeta {
-    pub loaded: AtomicBool,  // 有曲目（显示迷你播放器）
-    pub playing: AtomicBool, // UI 可见状态：未暂停且未结束
-    pub paused: AtomicBool,      // 用户暂停（解码线程继续供数，输出停）
-    pub generation: AtomicU64,   // 曲目代数：Stop/换曲时 +1，旧解码线程据此自行退出
-    pub position: AtomicU32, // 秒（设备已播放帧数 / 设备采样率）
-    pub duration: AtomicU32, // 秒（mp3 头估计，未知为 0）
+    pub loaded: AtomicBool,    // 有曲目（显示迷你播放器）
+    pub playing: AtomicBool,   // UI 可见状态：未暂停且未结束
+    pub paused: AtomicBool,    // 用户暂停（解码线程继续供数，输出停）
+    pub generation: AtomicU64, // 曲目代数：Stop/换曲时 +1，旧解码线程据此自行退出
+    pub position: AtomicU32,   // 秒（设备已播放帧数 / 设备采样率）
+    pub duration: AtomicU32,   // 秒（mp3 头估计，未知为 0）
     pub title: Mutex<String>,
     pub link: Mutex<String>, // 当前曲目对应讲道帖链接（卡片播放钮状态判定）
 }
@@ -173,12 +176,7 @@ pub fn spawn() -> AudioHandle {
     AudioHandle { cmd: tx, meta }
 }
 
-fn service(
-    rx: Receiver<Cmd>,
-    meta: Arc<AudioMeta>,
-    frames: Frames,
-    device_rate: Arc<AtomicU32>,
-) {
+fn service(rx: Receiver<Cmd>, meta: Arc<AudioMeta>, frames: Frames, device_rate: Arc<AtomicU32>) {
     let mut output: Option<Output<RingRender>> = None;
     loop {
         // 维护设备流（换设备/重开）+ 按 played 帧 / 设备采样率 换算秒
@@ -226,12 +224,13 @@ fn service(
                     }
                 }
                 // 解码挪独立线程：service 循环保持响应暂停/停止/换曲
-                let (meta2, rate2, frames2) =
-                    (meta.clone(), device_rate.clone(), frames.clone());
+                let (meta2, rate2, frames2) = (meta.clone(), device_rate.clone(), frames.clone());
                 std::thread::Builder::new()
                     .name("decode".into())
                     .spawn(move || {
-                        if let Err(e) = decode_stream(&url, &ring, &meta2, &rate2, &frames2, cur_gen) {
+                        if let Err(e) =
+                            decode_stream(&url, &ring, &meta2, &rate2, &frames2, cur_gen)
+                        {
                             eprintln!("[audio] decode failed: {e}");
                             *meta2.title.lock().unwrap() = format!("解码失败：{e}");
                         }
@@ -277,7 +276,7 @@ fn decode_stream(
     cur_gen: u64,
 ) -> Result<(), String> {
     use symphonia::core::audio::SampleBuffer;
-    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
     use symphonia::core::errors::Error as SymErr;
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
@@ -318,7 +317,7 @@ fn decode_stream(
     let ratio = f64::from(src_rate) / f64::from(dst_rate);
     let mut src_pos = 0.0f64; // 以源帧计的游标
     let mut pending: VecDeque<Vec<f32>> = VecDeque::new(); // 源帧队列（各声道）
-    let mut src_channels = 2usize;
+    let mut src_channels;
 
     loop {
         if meta.generation.load(Ordering::Acquire) != cur_gen {
@@ -400,7 +399,6 @@ impl ResumableStream {
     }
 
     fn connect(&mut self) -> Result<Box<dyn std::io::Read + Send + Sync>, String> {
-        use std::io::Read as _;
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(60)))
             .build()
@@ -410,7 +408,7 @@ impl ResumableStream {
             req = req.header("Range", &format!("bytes={}-", self.pos));
         }
         match req.call() {
-            Ok(mut res) => {
+            Ok(res) => {
                 // 续传时服务器必须真的支持 Range（200 = 无视 Range，重头发）
                 if self.pos > 0 && res.status() != 206 {
                     return Err(format!("range not honored ({})", res.status()));
@@ -483,7 +481,10 @@ impl symphonia::core::io::MediaSource for ResumableStream {
 // ponytail: Seek 返回不支持——mp3 线性解码不需要 seek；以后要拖进度条再补
 impl std::io::Seek for ResumableStream {
     fn seek(&mut self, _pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no seek"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no seek",
+        ))
     }
 }
 
@@ -494,11 +495,6 @@ mod tests {
 
     const TEST_MP3: &str =
         "https://preach.livemessenger.win/media/wp-content/uploads/preach/ALCBC_20261206.MP3";
-
-    fn net_ok() -> bool {
-        // 网络不可用（如 CI 无网）时静默跳过
-        crate::data::http_get(TEST_MP3, 10, 1).is_ok() || true
-    }
 
     #[test]
     fn resumable_stream_open_and_read() {

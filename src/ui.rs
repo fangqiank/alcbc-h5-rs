@@ -98,7 +98,12 @@ pub(crate) fn time_span(ev: &Event) -> String {
                 key[8..].parse::<u32>().unwrap_or(0)
             )
         };
-        format!("{} {} – {}", k(ev.start), calendar::time_of(ev.start), k(ev.end))
+        format!(
+            "{} {} – {}",
+            k(ev.start),
+            calendar::time_of(ev.start),
+            k(ev.end)
+        )
     }
 }
 
@@ -119,14 +124,17 @@ fn time_line(ev: &Event) -> String {
 
 /// 标题栏按钮：细线图标（T3 Code 风）。close=true 为 ✕（悬停红底白线），否则 ─ 最小化
 fn window_button(ui: &mut egui::Ui, app: &App, rect: egui::Rect, close: bool) {
-    let id = ui.id().with(if close { "btn_close" } else { "btn_min" });
+    let id = ui
+        .scope_id()
+        .with(if close { "btn_close" } else { "btn_min" });
     let resp = ui.interact(rect, id, egui::Sense::click());
     let icon = if resp.hovered() {
         if close {
             ui.painter().rect_filled(rect, 4.0, app.colors.danger);
             app.colors.on_accent
         } else {
-            ui.painter().rect_filled(rect, 4.0, app.colors.surface_hover);
+            ui.painter()
+                .rect_filled(rect, 4.0, app.colors.surface_hover);
             app.colors.text
         }
     } else {
@@ -161,9 +169,14 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 .fill(app.colors.window)
                 .inner_margin(egui::Margin::symmetric(4, 0)),
         )
-        .show_inside(ui, |ui| {
-            let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-            let drag = ui.interact(rect, ui.id().with("titlebar_drag"), egui::Sense::click_and_drag());
+        .show(ui, |ui| {
+            let (rect, _) =
+                ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let drag = ui.interact(
+                rect,
+                ui.scope_id().with("titlebar_drag"),
+                egui::Sense::click_and_drag(),
+            );
             if drag.drag_started_by(egui::PointerButton::Primary) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
@@ -189,7 +202,12 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
             window_button(ui, app, close, true);
         });
     // 迷你播放器（H5 .pplayer：悬浮 dock 上方，有曲目时常驻）；同 dock 填页面色防黑条
-    if app.audio.meta.loaded.load(std::sync::atomic::Ordering::Acquire) {
+    if app
+        .audio
+        .meta
+        .loaded
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
         egui::Panel::bottom("player")
             .show_separator_line(false) // H5 无分隔线，默认横线去掉
             .exact_size(76.0)
@@ -203,7 +221,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                         bottom: 4,
                     }),
             )
-            .show_inside(ui, |ui| player_bar(app, ui));
+            .show(ui, |ui| player_bar(app, ui));
     }
     // 底部 dock（浮动胶囊，居中）；面板底填页面色——透明会露出 eframe 黑清屏（亮色主题黑条）
     egui::Panel::bottom("dock")
@@ -214,7 +232,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 .fill(app.colors.window)
                 .inner_margin(egui::Margin::symmetric(0, 8)),
         )
-        .show_inside(ui, |ui| dock(app, ui));
+        .show(ui, |ui| dock(app, ui));
 
     egui::CentralPanel::default()
         .frame(
@@ -222,7 +240,7 @@ pub fn draw(app: &mut App, ui: &mut egui::Ui) {
                 .fill(app.colors.window)
                 .inner_margin(egui::Margin::same(14)),
         )
-        .show_inside(ui, |ui| match app.view {
+        .show(ui, |ui| match app.view {
             View::Cal => cal_view(app, ui),
             View::List => list_view(app, ui),
             View::Preach => preach_view(app, ui),
@@ -262,14 +280,15 @@ fn player_bar(app: &mut App, ui: &mut egui::Ui) {
                 ui.vertical(|ui| {
                     // 标题行 + ✕ 停止（右缘）
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(title).size(12.5).strong().color(c.text),
-                        );
+                        ui.label(RichText::new(title).size(12.5).strong().color(c.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(egui::Button::new(
-                                    RichText::new("✕").size(11.0).color(c.secondary),
-                                ).frame(false))
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("✕").size(11.0).color(c.secondary),
+                                    )
+                                    .frame(false),
+                                )
                                 .clicked()
                             {
                                 app.audio.stop();
@@ -283,7 +302,10 @@ fn player_bar(app: &mut App, ui: &mut egui::Ui) {
                     p.rect_filled(pb, 1.5, c.outline);
                     if dur > 0 {
                         p.rect_filled(
-                            egui::Rect::from_min_size(pb.min, egui::vec2(pb.width() * (pos as f32 / dur as f32), 3.0)),
+                            egui::Rect::from_min_size(
+                                pb.min,
+                                egui::vec2(pb.width() * (pos as f32 / dur as f32), 3.0),
+                            ),
                             1.5,
                             c.accent,
                         );
@@ -322,7 +344,11 @@ fn draw_play_icon(p: &egui::Painter, center: egui::Pos2, playing: bool, color: C
             egui::pos2(center.x - 5.0, center.y + 9.0),
             egui::pos2(center.x + 9.0, center.y),
         ];
-        p.add(egui::Shape::convex_polygon(tri.to_vec(), color, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(
+            tri.to_vec(),
+            color,
+            Stroke::NONE,
+        ));
     }
 }
 
@@ -390,59 +416,72 @@ fn css_shadow(p: &egui::Painter, rect: egui::Rect, radius: f32, dx: f32, dy: f32
 
 fn dock(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
-    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-        ui.add_space(2.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 46.0), Sense::hover());
-        let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(240.0, 44.0));
-        let p = ui.painter();
-        // H5 .viewsel 新拟态双影：右上深影 + 左上亮影（明暗两套值照抄 CSS 变量）
-        let (nd_dark, nd_light): ([u8; 4], [u8; 4]) = if c.dark {
-            ([0, 0, 0, 128], [255, 255, 255, 13]) // rgba(0,0,0,.5) / rgba(255,255,255,.05)
-        } else {
-            ([148, 160, 181, 92], [255, 255, 255, 102]) // rgba(148,160,181,.36) / rgba(255,255,255,.4)
-        };
-        css_shadow(p, pill, 22.0, 5.0, 5.0, nd_dark);
-        css_shadow(p, pill, 22.0, -5.0, -5.0, nd_light);
-        p.rect_filled(pill, 22.0, c.surface);
-        p.rect_stroke(pill, 22.0, Stroke::new(1.0, c.card_line), egui::StrokeKind::Inside);
+    ui.with_layout(
+        egui::Layout::top_down_justified(egui::Align::Center),
+        |ui| {
+            ui.add_space(2.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(250.0, 46.0), Sense::hover());
+            let pill = egui::Rect::from_center_size(rect.center(), egui::vec2(240.0, 44.0));
+            let p = ui.painter();
+            // H5 .viewsel 新拟态双影：右上深影 + 左上亮影（明暗两套值照抄 CSS 变量）
+            let (nd_dark, nd_light): ([u8; 4], [u8; 4]) = if c.dark {
+                ([0, 0, 0, 128], [255, 255, 255, 13]) // rgba(0,0,0,.5) / rgba(255,255,255,.05)
+            } else {
+                ([148, 160, 181, 92], [255, 255, 255, 102]) // rgba(148,160,181,.36) / rgba(255,255,255,.4)
+            };
+            css_shadow(p, pill, 22.0, 5.0, 5.0, nd_dark);
+            css_shadow(p, pill, 22.0, -5.0, -5.0, nd_light);
+            p.rect_filled(pill, 22.0, c.surface);
+            p.rect_stroke(
+                pill,
+                22.0,
+                Stroke::new(1.0, c.card_line),
+                egui::StrokeKind::Inside,
+            );
 
-        let tabs = [
-            (View::Cal, Icon::Cal, "日历"),
-            (View::List, Icon::List, "列表"),
-            (View::Preach, Icon::Mic, "讲道"),
-            (View::About, Icon::Info, "关于"),
-        ];
-        let w = pill.width() / 4.0;
-        for (i, (v, icon, _tip)) in tabs.iter().enumerate() {
-            let center = egui::pos2(pill.left() + w * (i as f32 + 0.5), pill.center().y);
-            let cell = egui::Rect::from_center_size(center, egui::vec2(w - 6.0, 36.0));
-            let selected = app.view == *v;
-            if selected {
-                // H5 .vind：滑动浮块自身也有双影（浮出 dock 一层）+ accent-soft 底 + 顶部内高光
-                css_shadow(p, cell, 18.0, 6.0, 6.0, nd_dark);
-                css_shadow(p, cell, 18.0, -6.0, -6.0, nd_light);
-                p.rect_filled(cell, 18.0, c.accent_soft);
-                let gloss_a = if c.dark { 36 } else { 117 }; // --vind-gloss .14 / .46
-                p.hline(
-                    (cell.left() + 12.0)..=(cell.right() - 12.0),
-                    cell.top() + 1.5,
-                    (1.5, Color32::from_rgba_unmultiplied(255, 255, 255, gloss_a)),
+            let tabs = [
+                (View::Cal, Icon::Cal, "日历"),
+                (View::List, Icon::List, "列表"),
+                (View::Preach, Icon::Mic, "讲道"),
+                (View::About, Icon::Info, "关于"),
+            ];
+            let w = pill.width() / 4.0;
+            for (i, (v, icon, _tip)) in tabs.iter().enumerate() {
+                let center = egui::pos2(pill.left() + w * (i as f32 + 0.5), pill.center().y);
+                let cell = egui::Rect::from_center_size(center, egui::vec2(w - 6.0, 36.0));
+                let selected = app.view == *v;
+                if selected {
+                    // H5 .vind：滑动浮块自身也有双影（浮出 dock 一层）+ accent-soft 底 + 顶部内高光
+                    css_shadow(p, cell, 18.0, 6.0, 6.0, nd_dark);
+                    css_shadow(p, cell, 18.0, -6.0, -6.0, nd_light);
+                    p.rect_filled(cell, 18.0, c.accent_soft);
+                    let gloss_a = if c.dark { 36 } else { 117 }; // --vind-gloss .14 / .46
+                    p.hline(
+                        (cell.left() + 12.0)..=(cell.right() - 12.0),
+                        cell.top() + 1.5,
+                        (1.5, Color32::from_rgba_unmultiplied(255, 255, 255, gloss_a)),
+                    );
+                }
+                let resp = ui.interact(cell, egui::Id::unique("dock").with(i), Sense::click());
+                if resp.clicked() {
+                    app.view = *v;
+                    if *v == View::Preach {
+                        app.start_sermons();
+                    }
+                }
+                if resp.hovered() && !selected {
+                    ui.painter()
+                        .rect_filled(cell, 18.0, c.surface_hover.gamma_multiply(0.6));
+                }
+                draw_icon(
+                    ui,
+                    cell.center(),
+                    *icon,
+                    if selected { c.accent } else { c.dim },
                 );
             }
-            let resp = ui.interact(cell, egui::Id::new(("dock", i)), Sense::click());
-            if resp.clicked() {
-                app.view = *v;
-                if *v == View::Preach {
-                    app.start_sermons();
-                }
-            }
-            if resp.hovered() && !selected {
-                ui.painter()
-                    .rect_filled(cell, 18.0, c.surface_hover.gamma_multiply(0.6));
-            }
-            draw_icon(ui, cell.center(), *icon, if selected { c.accent } else { c.dim });
-        }
-    });
+        },
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -561,7 +600,18 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
                     let is_sel = app.sel.as_deref() == Some(k.as_str());
                     let mut clicked = false;
                     let live = is_today && evs.iter().any(|e| now >= e.start && now <= e.end);
-                    week_cell(ui, &c, wlab[i], k, is_today, is_sel, live, &evs, cell_w, &mut clicked);
+                    week_cell(
+                        ui,
+                        &c,
+                        wlab[i],
+                        k,
+                        is_today,
+                        is_sel,
+                        live,
+                        &evs,
+                        cell_w,
+                        &mut clicked,
+                    );
                     if clicked {
                         jump_to_key(app, k);
                     }
@@ -583,17 +633,17 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0; // 与 Grid spacing.x 一致，表头不撑爆列宽
                 for w in WN {
-                    ui.add_sized([hw, 14.0], egui::Label::new(RichText::new(w.to_string()).color(c.dim)));
+                    ui.add_sized(
+                        [hw, 14.0],
+                        egui::Label::new(RichText::new(w.to_string()).color(c.dim)),
+                    );
                 }
             });
             // H5 .weekrow：表头下 1px line 分割线
             let lw = ui.available_width();
             let (lr, _) = ui.allocate_exact_size(egui::vec2(lw, 1.0), Sense::hover());
-            ui.painter().hline(
-                lr.left()..=lr.right(),
-                lr.center().y,
-                (1.0, c.outline),
-            );
+            ui.painter()
+                .hline(lr.left()..=lr.right(), lr.center().y, (1.0, c.outline));
             egui::Grid::new("month_grid")
                 .num_columns(7)
                 .min_col_width(mcw)
@@ -674,14 +724,7 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
 
 fn list_view(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
-    header(
-        ui,
-        &c,
-        &format!(
-            "{}年{}月活动列表",
-            app.y, app.m
-        ),
-    );
+    header(ui, &c, &format!("{}年{}月活动列表", app.y, app.m));
     // 拉取失败/未就绪时如实显示（不能让「暂无活动」掩盖失败）
     if app.events.is_none() {
         match &app.error {
@@ -798,7 +841,11 @@ fn sermon_card(
 ) {
     // H5 播放语义：本卡是当前曲目时按钮变 ⏸（暂停/继续），否则开播
     let is_cur = *audio.meta.link.lock().unwrap() == s.link;
-    let playing = is_cur && audio.meta.playing.load(std::sync::atomic::Ordering::Acquire);
+    let playing = is_cur
+        && audio
+            .meta
+            .playing
+            .load(std::sync::atomic::Ordering::Acquire);
     let (pos, dur) = {
         let m = &audio.meta;
         (
@@ -825,7 +872,7 @@ fn sermon_card(
                     egui::pos2(rect.right() - 10.0 - 26.0, rect.bottom() - 10.0 - 26.0),
                     egui::vec2(52.0, 52.0),
                 );
-                let presp = ui.interact(br, egui::Id::new(("play", &s.link)), Sense::click());
+                let presp = ui.interact(br, egui::Id::unique("play").with(&s.link), Sense::click());
                 let p = ui.painter();
                 p.circle_filled(br.center(), 26.0, c.accent);
                 draw_play_icon(p, br.center(), playing, c.on_accent);
@@ -861,7 +908,11 @@ fn sermon_card(
                     ui.spacing_mut().item_spacing.y = 6.0;
                     // .pmeta：讲员胶囊（accent 字 + accent-soft 底）+ 日期
                     ui.horizontal(|ui| {
-                        let speaker = if s.speaker.is_empty() { "讲员待更新" } else { &s.speaker };
+                        let speaker = if s.speaker.is_empty() {
+                            "讲员待更新"
+                        } else {
+                            &s.speaker
+                        };
                         let (pr, _) =
                             ui.allocate_exact_size(egui::vec2(90.0, 21.0), Sense::hover());
                         ui.painter().rect_filled(pr, 11.0, c.accent_soft);
@@ -879,18 +930,28 @@ fn sermon_card(
                     let title_col = if is_cur { c.accent } else { c.text };
                     let title = ui.add(
                         egui::Label::new(
-                            RichText::new(s.title.clone()).strong().size(16.5).color(title_col),
+                            RichText::new(s.title.clone())
+                                .strong()
+                                .size(16.5)
+                                .color(title_col),
                         )
                         .selectable(false),
                     );
-                    let tresp =
-                        ui.interact(title.rect, egui::Id::new(("stitle", &s.link)), Sense::click());
+                    let tresp = ui.interact(
+                        title.rect,
+                        egui::Id::unique("stitle").with(&s.link),
+                        Sense::click(),
+                    );
                     if tresp.clicked() {
                         open_url(&s.link);
                     }
                     // .pex 13.5px muted
                     if !s.excerpt.is_empty() {
-                        ui.label(RichText::new(s.excerpt.clone()).size(13.5).color(c.secondary));
+                        ui.label(
+                            RichText::new(s.excerpt.clone())
+                                .size(13.5)
+                                .color(c.secondary),
+                        );
                     }
                 });
             // .pc-prog：播放中的卡，3px 进度条贴卡底
@@ -936,12 +997,15 @@ fn draw_ribbon(ui: &mut egui::Ui, card: egui::Rect) {
     const PNG: &[u8] = include_bytes!("../assets/ribbon.png");
     let handle = ui
         .ctx()
-        .data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::new("ribbon-tex")))
+        .data_mut(|d| d.get_temp::<egui::TextureHandle>(egui::Id::unique("ribbon-tex")))
         .unwrap_or_else(|| {
-            let img = image::load_from_memory(PNG).expect("assets/ribbon.png").to_rgba8();
+            let img = image::load_from_memory(PNG)
+                .expect("assets/ribbon.png")
+                .to_rgba8();
             let size = [img.width() as usize, img.height() as usize];
             let color = egui::ColorImage::from_rgba_unmultiplied(size, &img.into_raw());
-            ui.ctx().load_texture("ribbon", color, egui::TextureOptions::LINEAR)
+            ui.ctx()
+                .load_texture("ribbon", color, egui::TextureOptions::LINEAR)
         });
     let rect = egui::Rect::from_min_size(
         egui::pos2(card.right() - 105.0, card.top() - 5.0),
@@ -963,8 +1027,8 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         // 主题三档玻璃胶囊（右对齐 + 当前模式标签在左，H5 .ab-theme）
         // 手动定位：RTL 嵌套 ScrollArea 的 allocate 会右漂 ~125px（截图实测），绕开
-        let (row, _) = ui
-            .allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::hover());
+        let (row, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::hover());
         eprintln!(
             "[pillrow] row={row:?} avail={:.1} max={:?} clip={:?}",
             ui.available_width(),
@@ -992,56 +1056,72 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
             .corner_radius(0.0)
             .inner_margin(egui::Margin::symmetric(18, 22))
             .show(ui, |ui| {
-            // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）；内嵌资源落地缓存目录
-            let logo_uri = crate::data::asset_uri(
-                "logo-midgold.png",
-                include_bytes!("../icons/logo-midgold.png"),
-            );
-            let avail = ui.available_width();
-            let lw = (avail * 0.8).min(250.0);
-            let lh = lw * 480.0 / 1947.0;
-            let (lrect, _) = ui
-                .allocate_exact_size(egui::vec2(avail, lh), Sense::hover());
-            if let Some(uri) = &logo_uri {
-                let img = egui::Image::from_uri(uri)
-                    .maintain_aspect_ratio(true)
-                    .fit_to_exact_size(egui::vec2(lw, lh));
-                ui.put(egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)), img);
-            }
-            ui.add_space(16.0);
-            // H5 .ab-rule：6px 高、上下各一条 card-line 细线（双线分隔）
-            let (rrect, _) = ui.allocate_exact_size(egui::vec2(avail, 6.0), Sense::hover());
-            ui.painter().hline(
-                rrect.left()..=rrect.right(),
-                rrect.top(),
-                (1.0, c.card_line),
-            );
-            ui.painter().hline(
-                rrect.left()..=rrect.right(),
-                rrect.bottom(),
-                (1.0, c.card_line),
-            );
-            ui.add_space(20.0);
+                // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）；内嵌资源落地缓存目录
+                let logo_uri = crate::data::asset_uri(
+                    "logo-midgold.png",
+                    include_bytes!("../icons/logo-midgold.png"),
+                );
+                let avail = ui.available_width();
+                let lw = (avail * 0.8).min(250.0);
+                let lh = lw * 480.0 / 1947.0;
+                let (lrect, _) = ui.allocate_exact_size(egui::vec2(avail, lh), Sense::hover());
+                if let Some(uri) = &logo_uri {
+                    let img = egui::Image::from_uri(uri)
+                        .maintain_aspect_ratio(true)
+                        .fit_to_exact_size(egui::vec2(lw, lh));
+                    ui.put(
+                        egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)),
+                        img,
+                    );
+                }
+                ui.add_space(16.0);
+                // H5 .ab-rule：6px 高、上下各一条 card-line 细线（双线分隔）
+                let (rrect, _) = ui.allocate_exact_size(egui::vec2(avail, 6.0), Sense::hover());
+                ui.painter().hline(
+                    rrect.left()..=rrect.right(),
+                    rrect.top(),
+                    (1.0, c.card_line),
+                );
+                ui.painter().hline(
+                    rrect.left()..=rrect.right(),
+                    rrect.bottom(),
+                    (1.0, c.card_line),
+                );
+                ui.add_space(20.0);
 
-            // 聚会时间
-            section_head(ui, &c, "聚会时间", "Service Times");
-            ui.add_space(4.0);
-            dotted_row(ui, &c, "主日崇拜", "周日 3:00 PM");
-            dotted_row(ui, &c, "祷告会", "周三 7:00 PM");
-            dotted_row(ui, &c, "小组", "每月第2个周五/六 7:00 PM");
-            ui.add_space(10.0);
+                // 聚会时间
+                section_head(ui, &c, "聚会时间", "Service Times");
+                ui.add_space(4.0);
+                dotted_row(ui, &c, "主日崇拜", "周日 3:00 PM");
+                dotted_row(ui, &c, "祷告会", "周三 7:00 PM");
+                dotted_row(ui, &c, "小组", "每月第2个周五/六 7:00 PM");
+                ui.add_space(10.0);
 
-            // 联系我们
-            section_head(ui, &c, "联系我们", "Contact");
-            ui.add_space(4.0);
-            contact_row(ui, &c, ContactIcon::Pin, "#212, 240 Midpark Way SE\nCalgary, AB（点击打开地图）", || {
-                open_url("https://maps.google.com/?q=240+Midpark+Way+SE+%23212,+Calgary,+AB");
+                // 联系我们
+                section_head(ui, &c, "联系我们", "Contact");
+                ui.add_space(4.0);
+                contact_row(
+                    ui,
+                    &c,
+                    ContactIcon::Pin,
+                    "#212, 240 Midpark Way SE\nCalgary, AB（点击打开地图）",
+                    || {
+                        open_url(
+                            "https://maps.google.com/?q=240+Midpark+Way+SE+%23212,+Calgary,+AB",
+                        );
+                    },
+                );
+                contact_row(
+                    ui,
+                    &c,
+                    ContactIcon::Globe,
+                    "官网 abundantlifecbc.org",
+                    || {
+                        open_url("https://www.abundantlifecbc.org/");
+                    },
+                );
+                contact_row(ui, &c, ContactIcon::Phone, "电话：", || {});
             });
-            contact_row(ui, &c, ContactIcon::Globe, "官网 abundantlifecbc.org", || {
-                open_url("https://www.abundantlifecbc.org/");
-            });
-            contact_row(ui, &c, ContactIcon::Phone, "电话：", || {});
-        });
     }); // ScrollArea
 }
 
@@ -1087,13 +1167,25 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
     // 先垫不透明页面底色再叠玻璃，视觉等效 H5 backdrop-filter 玻璃
     p.rect_filled(rect, 20.0, c.window);
     // 玻璃底 rgba(187,187,188,.12)
-    p.rect_filled(rect, 20.0, Color32::from_rgba_unmultiplied(187, 187, 188, 31));
+    p.rect_filled(
+        rect,
+        20.0,
+        Color32::from_rgba_unmultiplied(187, 187, 188, 31),
+    );
     // inset 高光：沿内缘一圈柔和白 rim（H5 无横贯条带；半径 20=半高，收缩后圆角 19 衔接）
-    p.rect_stroke(rect.shrink(1.2), 19.0, Stroke::new(1.2, g(w90)), egui::StrokeKind::Inside);
+    p.rect_stroke(
+        rect.shrink(1.2),
+        19.0,
+        Stroke::new(1.2, g(w90)),
+        egui::StrokeKind::Inside,
+    );
     let cell_w = 44.0;
     let modes = [ThemeMode::Auto, ThemeMode::Light, ThemeMode::Dark];
     for (i, mode) in modes.iter().enumerate() {
-        let center = egui::pos2(rect.left() + 14.0 + cell_w * (i as f32 + 0.5), rect.center().y);
+        let center = egui::pos2(
+            rect.left() + 14.0 + cell_w * (i as f32 + 0.5),
+            rect.center().y,
+        );
         let cell = egui::Rect::from_center_size(center, egui::vec2(40.0, 30.0));
         let selected = app.theme_mode == *mode;
         if selected {
@@ -1103,10 +1195,19 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
             css_shadow(p, ind, 14.0, 0.0, 3.0, [0, 0, 0, b8[3]]);
             p.rect_filled(ind, 14.0, c.window); // 同玻璃：垫底防阴影层透出
             let ind_a = if c.dark { 34 } else { 150 }; // 亮色更白亮（H5 浮块明显比胶囊亮）
-            p.rect_filled(ind, 14.0, Color32::from_rgba_unmultiplied(187, 187, 188, ind_a));
-            p.rect_stroke(ind.shrink(1.0), 13.0, Stroke::new(1.0, g(w90)), egui::StrokeKind::Inside);
+            p.rect_filled(
+                ind,
+                14.0,
+                Color32::from_rgba_unmultiplied(187, 187, 188, ind_a),
+            );
+            p.rect_stroke(
+                ind.shrink(1.0),
+                13.0,
+                Stroke::new(1.0, g(w90)),
+                egui::StrokeKind::Inside,
+            );
         }
-        let resp = ui.interact(cell, egui::Id::new(("theme", i)), Sense::click());
+        let resp = ui.interact(cell, egui::Id::unique("theme").with(i), Sense::click());
         if resp.clicked() {
             app.theme_mode = *mode;
         }
@@ -1114,7 +1215,8 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
         // 图标：逐笔复刻 index.html 三个 36-viewBox 填充 SVG
         let p = ui.painter();
         let s = 0.80f32; // 36 → ~29px（H5 .switcher__icon 实测 ~26px 且满格）
-        let m = |vx: f32, vy: f32| egui::pos2(center.x + (vx - 18.0) * s, center.y + (vy - 18.0) * s);
+        let m =
+            |vx: f32, vy: f32| egui::pos2(center.x + (vx - 18.0) * s, center.y + (vy - 18.0) * s);
         match i {
             0 => {
                 // <rect 6,7 24×16 rx2.4 stroke 2.4> 屏 + <rect 16.8,24.6 2.4×2.8> 颈 + <rect 11,27.2 14×2.8 rx1.4> 底座
@@ -1157,7 +1259,12 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
                 let bite = egui::vec2(3.4, -2.8);
                 let bite_r = 6.2;
                 p.circle_filled(center, body_r, col);
-                let t = (if selected { if c.dark { 34 } else { 150 } } else { 31 }) as f32 / 255.0;
+                let t = (if selected {
+                    if c.dark { 34 } else { 150 }
+                } else {
+                    31
+                }) as f32
+                    / 255.0;
                 let mix = |w: u8, g: u8| (w as f32 * (1.0 - t) + g as f32 * t) as u8;
                 let cut = Color32::from_rgb(
                     mix(c.window.r(), 187),
@@ -1170,27 +1277,21 @@ fn theme_pill(app: &mut App, ui: &mut egui::Ui, rect: egui::Rect) {
     }
 }
 
-fn rule(ui: &mut egui::Ui, c: &crate::theme::Colors) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 2.0), Sense::hover());
-    ui.painter().line_segment(
-        [rect.left_center(), rect.right_center()],
-        Stroke::new(1.0, c.accent.gamma_multiply(0.55)),
-    );
-}
-
 fn section_head(ui: &mut egui::Ui, c: &crate::theme::Colors, zh: &str, en: &str) {
     // H5 .ab-sec：11px 加粗 muted、居中；英文 400 权重 70% 透明度
-    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Center), |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(zh).strong().size(11.0).color(c.secondary));
-            ui.label(
-                RichText::new(en)
-                    .size(11.0)
-                    .color(c.secondary.gamma_multiply(0.7)),
-            );
-        });
-    });
+    ui.with_layout(
+        egui::Layout::top_down_justified(egui::Align::Center),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(zh).strong().size(11.0).color(c.secondary));
+                ui.label(
+                    RichText::new(en)
+                        .size(11.0)
+                        .color(c.secondary.gamma_multiply(0.7)),
+                );
+            });
+        },
+    );
 }
 
 /// 标签 ⋯⋯ 点线 ⋯⋯ 值（值 accent 加粗，对齐 H5 ab-times 行：
@@ -1211,7 +1312,8 @@ fn dotted_row(ui: &mut egui::Ui, c: &crate::theme::Colors, label: &str, value: &
         let y = ui.cursor().center().y + 1.5;
         let mut x = x0;
         while x < x1 {
-            ui.painter().circle_filled(egui::pos2(x, y), 0.6, c.card_line);
+            ui.painter()
+                .circle_filled(egui::pos2(x, y), 0.6, c.card_line);
             x += 3.0;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1232,7 +1334,10 @@ fn draw_contact_icon(ui: &egui::Ui, center: egui::Pos2, icon: &ContactIcon, colo
         ContactIcon::Pin => {
             p.circle_stroke(center - egui::vec2(0.0, 3.0), 5.0, Stroke::new(1.5, color));
             p.line_segment(
-                [center - egui::vec2(0.0, -2.0), center + egui::vec2(0.0, 4.0)],
+                [
+                    center - egui::vec2(0.0, -2.0),
+                    center + egui::vec2(0.0, 4.0),
+                ],
                 Stroke::new(1.5, color),
             );
         }
@@ -1271,9 +1376,8 @@ fn contact_row(
     ui.horizontal(|ui| {
         let (irect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
         draw_contact_icon(ui, irect.center(), &icon, c.accent);
-        let btn = ui.add(
-            egui::Button::new(RichText::new(text).size(12.5).color(c.text)).frame(false),
-        );
+        let btn =
+            ui.add(egui::Button::new(RichText::new(text).size(12.5).color(c.text)).frame(false));
         if btn.clicked() {
             action();
         }
@@ -1336,8 +1440,9 @@ fn week_cell(
     } else {
         None
     };
-    let more_w = more.as_ref().map_or(0.0, |m| 16.0);
-    let total_w = shown.count() as f32 * 9.0 - 9.0 + if more.is_some() { 4.0 + more_w } else { 0.0 };
+    let more_w = more.as_ref().map_or(0.0, |_| 16.0);
+    let total_w =
+        shown.count() as f32 * 9.0 - 9.0 + if more.is_some() { 4.0 + more_w } else { 0.0 };
     let mut x = cx - total_w / 2.0;
     for e in evs.iter().take(2) {
         let p = egui::pos2(x, dy);
@@ -1429,15 +1534,22 @@ fn month_cell(
     // 圆点：最多 3 个（取消→danger ×），>3 追加 +N（H5 .more）
     let n = evs.len().min(3);
     let more = (evs.len() > 3).then(|| format!("+{}", evs.len() - 3));
-    let dots_w = n as f32 * 7.0 + more.as_ref().map_or(0.0, |m| 4.0 + 12.0);
+    let dots_w = n as f32 * 7.0 + more.as_ref().map_or(0.0, |_| 4.0 + 12.0);
     let dx = rect.center().x - dots_w / 2.0;
     let dy = rect.center().y + 14.0;
     for (i, e) in evs.iter().take(n).enumerate() {
         let p = egui::pos2(dx + i as f32 * 7.0, dy);
         if e.cancelled {
-            ui.painter().text(p, Align2::CENTER_CENTER, "×", FontId::proportional(9.0), c.danger);
+            ui.painter().text(
+                p,
+                Align2::CENTER_CENTER,
+                "×",
+                FontId::proportional(9.0),
+                c.danger,
+            );
         } else {
-            ui.painter().circle_filled(p, 2.5, if c.dark { lift(e.color) } else { e.color });
+            ui.painter()
+                .circle_filled(p, 2.5, if c.dark { lift(e.color) } else { e.color });
         }
     }
     if let Some(m) = more {
@@ -1478,27 +1590,6 @@ fn live_badge(p: &egui::Painter, ic: egui::Pos2, c: &crate::theme::Colors) {
     }
 }
 
-fn draw_dots(ui: &egui::Ui, c: &crate::theme::Colors, center: egui::Pos2, dots: impl Iterator<Item = (Color32, bool)>) {
-    let dots: Vec<_> = dots.collect();
-    let spacing = 7.0_f32; // H5 .dot 5px + gap 2px
-    let start = center.x - (dots.len() as f32 - 1.0) * spacing / 2.0;
-    for (i, (color, cancelled)) in dots.iter().enumerate() {
-        let p = egui::pos2(start + i as f32 * spacing, center.y);
-        if *cancelled {
-            // H5 .dot-x：danger 红 ×（不随活动色）
-            ui.painter().text(
-                p,
-                Align2::CENTER_CENTER,
-                "×",
-                FontId::proportional(9.0),
-                c.danger,
-            );
-        } else {
-            ui.painter().circle_filled(p, 2.5, *color);
-        }
-    }
-}
-
 /// 暗色下提亮活动色（近似 CSS brightness(1.2)）——供 draw_dots 调用方共用
 fn lift(x: Color32) -> Color32 {
     let f = |v: u8| -> u8 { (v as f32 * 1.2).min(255.0) as u8 };
@@ -1532,7 +1623,12 @@ fn badge(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, st: St, alpha:
         );
     }
     ui.painter().text(
-        rect.center() + if st == St::Live && !ev.cancelled { egui::vec2(4.0, 0.0) } else { egui::Vec2::ZERO },
+        rect.center()
+            + if st == St::Live && !ev.cancelled {
+                egui::vec2(4.0, 0.0)
+            } else {
+                egui::Vec2::ZERO
+            },
         Align2::CENTER_CENTER,
         text,
         FontId::proportional(11.0),
@@ -1564,7 +1660,9 @@ fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64,
                 ui.spacing_mut().item_spacing.y = 3.0;
                 // 标题行 + 徽标（H5 .ctrow + .ct{flex:1}：标题占满、徽章右贴卡片右缘）
                 ui.horizontal(|ui| {
-                    let mut t = RichText::new(ev.title.clone()).size(15.0).color(col(c.text));
+                    let mut t = RichText::new(ev.title.clone())
+                        .size(15.0)
+                        .color(col(c.text));
                     t = if ev.cancelled {
                         t.weak().strikethrough()
                     } else {
@@ -1576,11 +1674,23 @@ fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64,
                     });
                 });
                 if !ev.subtitle.is_empty() {
-                    ui.label(RichText::new(ev.subtitle.clone()).size(12.5).color(col(c.secondary)));
+                    ui.label(
+                        RichText::new(ev.subtitle.clone())
+                            .size(12.5)
+                            .color(col(c.secondary)),
+                    );
                 }
-                ui.label(RichText::new(time_line(ev)).size(12.5).color(col(c.secondary)));
+                ui.label(
+                    RichText::new(time_line(ev))
+                        .size(12.5)
+                        .color(col(c.secondary)),
+                );
                 if !ev.location.is_empty() {
-                    ui.label(RichText::new(ev.location.clone()).size(12.5).color(col(c.secondary)));
+                    ui.label(
+                        RichText::new(ev.location.clone())
+                            .size(12.5)
+                            .color(col(c.secondary)),
+                    );
                 }
             });
         })
@@ -1605,7 +1715,11 @@ fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64,
         if ui.small_button("分享").clicked() {
             let png = crate::share::share_png(ev);
             if let Err(e) = crate::share_image(png) {
-                ui.label(RichText::new(format!("分享失败：{e}")).size(11.0).color(c.danger));
+                ui.label(
+                    RichText::new(format!("分享失败：{e}"))
+                        .size(11.0)
+                        .color(c.danger),
+                );
             }
         }
     });
@@ -1633,19 +1747,18 @@ fn cal_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, o
             ui.horizontal(|ui| {
                 // 缩略图（H5 .cthumb：76×76 圆角 12）
                 let (tr, _) = ui.allocate_exact_size(egui::vec2(76.0, 76.0), Sense::hover());
-                ui.painter().rect_filled(tr, 12.0, ev_col.gamma_multiply(alpha));
+                ui.painter()
+                    .rect_filled(tr, 12.0, ev_col.gamma_multiply(alpha));
                 // 简写：括号后缀优先，否则前两字
                 let mm = ev.title.trim();
                 let short = mm
                     .rfind('（')
                     .and_then(|i| {
                         let tail = &mm[i + '（'.len_utf8()..];
-                        tail.strip_suffix('）').filter(|t| !t.is_empty() && t.chars().count() <= 6)
+                        tail.strip_suffix('）')
+                            .filter(|t| !t.is_empty() && t.chars().count() <= 6)
                     })
-                    .map_or_else(
-                        || mm.chars().take(2).collect::<String>(),
-                        |t| t.to_owned(),
-                    );
+                    .map_or_else(|| mm.chars().take(2).collect::<String>(), |t| t.to_owned());
                 if ev.image.is_empty() {
                     ui.painter().text(
                         tr.center(),
@@ -1664,15 +1777,29 @@ fn cal_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, o
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
-                        let mut t = RichText::new(ev.title.clone()).size(15.0).color(col(c.text));
-                        t = if ev.cancelled { t.weak().strikethrough() } else { t.strong() };
+                        let mut t = RichText::new(ev.title.clone())
+                            .size(15.0)
+                            .color(col(c.text));
+                        t = if ev.cancelled {
+                            t.weak().strikethrough()
+                        } else {
+                            t.strong()
+                        };
                         ui.label(t);
                         badge(ui, c, ev, st, alpha);
                     });
                     if !ev.subtitle.is_empty() {
-                        ui.label(RichText::new(ev.subtitle.clone()).size(12.5).color(col(c.secondary)));
+                        ui.label(
+                            RichText::new(ev.subtitle.clone())
+                                .size(12.5)
+                                .color(col(c.secondary)),
+                        );
                     }
-                    ui.label(RichText::new(time_line(ev)).size(12.5).color(col(c.secondary)));
+                    ui.label(
+                        RichText::new(time_line(ev))
+                            .size(12.5)
+                            .color(col(c.secondary)),
+                    );
                     let loc = if !ev.location.is_empty() {
                         ev.location.clone()
                     } else if ev.mode == "线上" {
@@ -1694,7 +1821,11 @@ fn cal_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, o
         if ui.small_button("分享").clicked() {
             let png = crate::share::share_png(ev);
             if let Err(e) = crate::share_image(png) {
-                ui.label(RichText::new(format!("分享失败：{e}")).size(11.0).color(c.danger));
+                ui.label(
+                    RichText::new(format!("分享失败：{e}"))
+                        .size(11.0)
+                        .color(c.danger),
+                );
             }
         }
     });
@@ -1735,22 +1866,25 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
     };
     // H5 .sheetwrap：全屏遮罩 + 贴底全宽 sheet（bottom sheet，盖住 dock）
     let mut backdrop_click = false;
-    egui::Area::new(egui::Id::new("sheet_backdrop"))
+    egui::Area::new(egui::Id::unique("sheet_backdrop"))
         .order(egui::Order::Foreground)
         .interactable(true)
         .show(ctx, |ui| {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, ctx.content_rect().size());
             ui.set_width(screen.width());
             ui.set_height(screen.height());
-            ui.painter()
-                .rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(18, 20, 16, 127));
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                Color32::from_rgba_unmultiplied(18, 20, 16, 127),
+            );
             let resp = ui.allocate_rect(screen, Sense::click());
             if resp.clicked() {
                 backdrop_click = true;
             }
         });
     let win_w = ctx.content_rect().width();
-    egui::Area::new(egui::Id::new("sheet"))
+    egui::Area::new(egui::Id::unique("sheet"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0))
         .interactable(true)
@@ -1787,46 +1921,62 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             let org_h = if ev.organizer.is_empty() {
                 0.0
             } else {
-                let has_row =
-                    ev.organizer.replace(' ', "") == "丰盛华人浸信会" || !ev.organizer_desc.is_empty();
+                let has_row = ev.organizer.replace(' ', "") == "丰盛华人浸信会"
+                    || !ev.organizer_desc.is_empty();
                 let desc_lines = if ev.organizer_desc.is_empty() {
                     0
                 } else {
                     let per = ((w - 40.0 - 24.0 - 44.0 - 12.0) / 13.0) as usize;
                     (ev.organizer_desc.chars().count() + per - 1) / per.max(1)
                 };
-                let row_h = if has_row { 44.0f32.max(desc_lines as f32 * 20.0) } else { 0.0 };
+                let row_h = if has_row {
+                    44.0f32.max(desc_lines as f32 * 20.0)
+                } else {
+                    0.0
+                };
                 14.0 + 24.0 + 20.0 + if has_row { 6.0 + row_h } else { 0.0 }
             };
             let sheet_h = 120.0
                 + if has_img { 356.0 } else { 0.0 }
                 + 54.0
-                + if prog_parsed.is_some() { 14.0 + prog_h } else { 0.0 }
+                + if prog_parsed.is_some() {
+                    14.0 + prog_h
+                } else {
+                    0.0
+                }
                 + org_h
-                + 14.0 + 44.0
+                + 14.0
+                + 44.0
                 + 20.0;
             let (sr, _) = ui.allocate_exact_size(egui::vec2(w, sheet_h), Sense::click());
             let p = ui.painter().clone(); // Painter 是廉价句柄，克隆免借用冲突
             let x0 = sr.left();
-            let crn = egui::CornerRadius { nw: 18, ne: 18, sw: 0, se: 0 };
+            let crn = egui::CornerRadius {
+                nw: 18,
+                ne: 18,
+                sw: 0,
+                se: 0,
+            };
             p.rect_filled(sr, crn, sheet_surface);
             p.rect_stroke(sr, crn, Stroke::new(1.0, c.card_line), StrokeKind::Inside);
             // 单行文本：超宽按字符裁（painter 不自动省略）
-            let fit_line = |p: &egui::Painter, text: &str, size: f32, maxw: f32, color: Color32| -> String {
-                let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(size), color);
-                if g.size().x <= maxw {
-                    return text.to_owned();
-                }
-                let mut t: String = text.to_owned();
-                while !t.is_empty() {
-                    t.pop();
-                    let g2 = p.layout_no_wrap(format!("{t}…"), FontId::proportional(size), color);
-                    if g2.size().x <= maxw {
-                        return format!("{t}…");
+            let fit_line =
+                |p: &egui::Painter, text: &str, size: f32, maxw: f32, color: Color32| -> String {
+                    let g = p.layout_no_wrap(text.to_owned(), FontId::proportional(size), color);
+                    if g.size().x <= maxw {
+                        return text.to_owned();
                     }
-                }
-                t
-            };
+                    let mut t: String = text.to_owned();
+                    while !t.is_empty() {
+                        t.pop();
+                        let g2 =
+                            p.layout_no_wrap(format!("{t}…"), FontId::proportional(size), color);
+                        if g2.size().x <= maxw {
+                            return format!("{t}…");
+                        }
+                    }
+                    t
+                };
             // ── hero 0..120：活动色 135° 渐变 + 白字；顶部两角沿 sheet 圆角（圆顶多边形 Mesh，
             //    方形渐变会盖住 sheet 的上圆角） ──
             let hero = egui::Rect::from_min_size(egui::pos2(x0, sr.top()), egui::vec2(w, 120.0));
@@ -1861,14 +2011,13 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 pts.push(egui::pos2(x0, sr.top() + 120.0));
                 pts.push(egui::pos2(x0, sr.top() + r));
                 for k in 1..=n {
-                    let a = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
-                    pts.push(egui::pos2(
-                        x0 + r + r * a.cos(),
-                        sr.top() + r + r * a.sin(),
-                    ));
+                    let a =
+                        std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
+                    pts.push(egui::pos2(x0 + r + r * a.cos(), sr.top() + r + r * a.sin()));
                 }
                 for k in 1..=n {
-                    let a = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
+                    let a = 1.5 * std::f32::consts::PI
+                        + std::f32::consts::FRAC_PI_2 * (k as f32 / n as f32);
                     pts.push(egui::pos2(
                         x0 + w - r + r * a.cos(),
                         sr.top() + r + r * a.sin(),
@@ -1916,11 +2065,14 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             let mut title_t = ev.title.clone();
             {
                 let maxw = iw - day_g.size().x - 10.0;
-                if p.layout_no_wrap(title_t.clone(), yf(18.0), col(Color32::WHITE)).size().x > maxw {
+                if p.layout_no_wrap(title_t.clone(), yf(18.0), col(Color32::WHITE))
+                    .size()
+                    .x
+                    > maxw
+                {
                     while !title_t.is_empty() {
                         title_t.pop();
-                        if p
-                            .layout_no_wrap(format!("{title_t}…"), yf(18.0), col(Color32::WHITE))
+                        if p.layout_no_wrap(format!("{title_t}…"), yf(18.0), col(Color32::WHITE))
                             .size()
                             .x
                             <= maxw
@@ -1986,10 +2138,17 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             ];
             for (i, (k, v, url, kind)) in chips.iter().enumerate() {
                 let cx = x0 + 20.0 + i as f32 * (chip_w + 10.0);
-                let cr = egui::Rect::from_min_size(egui::pos2(cx, chip_y), egui::vec2(chip_w, 54.0));
+                let cr =
+                    egui::Rect::from_min_size(egui::pos2(cx, chip_y), egui::vec2(chip_w, 54.0));
                 p.rect_filled(cr, 16.0, col(sheet_soft));
                 // 官网同款实心小图标（镂空细节用卡底色）
-                sck_icon(&p, egui::pos2(cx + 19.5, cr.top() + 17.5), *kind, col(c.secondary), col(sheet_soft));
+                sck_icon(
+                    &p,
+                    egui::pos2(cx + 19.5, cr.top() + 17.5),
+                    *kind,
+                    col(c.secondary),
+                    col(sheet_soft),
+                );
                 p.text(
                     egui::pos2(cx + 30.0, cr.top() + 10.0),
                     Align2::LEFT_TOP,
@@ -2000,17 +2159,32 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 let vt = fit_line(&p, v, 13.0, chip_w - 24.0, col(c.text));
                 let vp = egui::pos2(cx + 12.0, cr.top() + 28.0);
                 if let Some(u) = url {
-                    p.text(vp, Align2::LEFT_TOP, vt.clone(), FontId::proportional(13.0), col(c.text));
+                    p.text(
+                        vp,
+                        Align2::LEFT_TOP,
+                        vt.clone(),
+                        FontId::proportional(13.0),
+                        col(c.text),
+                    );
                     let g = p.layout_no_wrap(vt, FontId::proportional(13.0), col(c.text));
                     // 下划线贴文字底部（13px 字高≈17px，画在 +10 会横穿文字）
-                    p.hline(vp.x..=vp.x + g.size().x, vp.y + g.size().y + 2.0, (1.0, col(c.text)));
-                    let l = ui
-                        .interact(cr, egui::Id::new(("chip", i)), Sense::click());
+                    p.hline(
+                        vp.x..=vp.x + g.size().x,
+                        vp.y + g.size().y + 2.0,
+                        (1.0, col(c.text)),
+                    );
+                    let l = ui.interact(cr, egui::Id::unique("chip").with(i), Sense::click());
                     if l.clicked() {
                         open_url(u);
                     }
                 } else {
-                    p.text(vp, Align2::LEFT_TOP, vt, FontId::proportional(13.0), col(c.text));
+                    p.text(
+                        vp,
+                        Align2::LEFT_TOP,
+                        vt,
+                        FontId::proportional(13.0),
+                        col(c.text),
+                    );
                 }
             }
             let mut y2 = chip_y + 54.0;
@@ -2063,7 +2237,12 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                             );
                             yy += 30.0;
                         }
-                        ProgRow::Full { txt, hi, muted, ind } => {
+                        ProgRow::Full {
+                            txt,
+                            hi,
+                            muted,
+                            ind,
+                        } => {
                             let xx = pr.left() + 12.0 + if *ind { 16.0 } else { 0.0 };
                             let colr = if *hi {
                                 col(c.accent)
@@ -2102,14 +2281,24 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     let per = ((w - 40.0 - 24.0 - 44.0 - 12.0) / 13.0) as usize;
                     (ev.organizer_desc.chars().count() + per - 1).max(1) / per.max(1)
                 };
-                let row_h = if has_row { 44.0f32.max(desc_lines as f32 * 20.0) } else { 0.0 };
+                let row_h = if has_row {
+                    44.0f32.max(desc_lines as f32 * 20.0)
+                } else {
+                    0.0
+                };
                 let org_card_h = 24.0 + 20.0 + if has_row { 6.0 + row_h } else { 0.0 };
                 let or = egui::Rect::from_min_size(
                     egui::pos2(x0 + 20.0, y2),
                     egui::vec2(w - 40.0, org_card_h),
                 );
                 p.rect_filled(or, 16.0, col(sheet_soft));
-                sck_icon(&p, egui::pos2(or.left() + 19.5, or.top() + 20.5), 2, col(c.text), col(sheet_soft));
+                sck_icon(
+                    &p,
+                    egui::pos2(or.left() + 19.5, or.top() + 20.5),
+                    2,
+                    col(c.text),
+                    col(sheet_soft),
+                );
                 p.text(
                     egui::pos2(or.left() + 30.0, or.top() + 12.0),
                     Align2::LEFT_TOP,
@@ -2137,7 +2326,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                         let max_chars = ((or.right() - 12.0 - dx) / 13.0) as usize;
                         while !rest.is_empty() && ly < or.bottom() - 8.0 {
                             let take = max_chars.min(rest.chars().count());
-                            let mut cut = take;
+                            let cut = take;
                             let line: String = rest.chars().take(cut).collect();
                             let line = line.to_owned();
                             p.text(
@@ -2163,11 +2352,15 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             y2 += 14.0;
             let bw2 = (w - 40.0 - 10.0) / 2.0;
             let br_ = egui::Rect::from_min_size(egui::pos2(x0 + 20.0, y2), egui::vec2(bw2, 44.0));
-            let bresp = ui.interact(br_, egui::Id::new("addcal"), Sense::click());
+            let bresp = ui.interact(br_, egui::Id::unique("addcal"), Sense::click());
             p.rect_filled(
                 br_,
                 12.0,
-                if over { col(c.accent.gamma_multiply(0.4)) } else { col(c.accent) },
+                if over {
+                    col(c.accent.gamma_multiply(0.4))
+                } else {
+                    col(c.accent)
+                },
             );
             p.text(
                 br_.center(),
@@ -2187,13 +2380,17 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 egui::pos2(x0 + 20.0 + bw2 + 10.0, y2),
                 egui::vec2(bw2, 44.0),
             );
-            let sresp = ui.interact(sr_, egui::Id::new("sharebtn"), Sense::click());
+            let sresp = ui.interact(sr_, egui::Id::unique("sharebtn"), Sense::click());
             let shared = (app.now_ts() as f64) < app.share_msg_until || app.share_working;
             p.rect_filled(sr_, 12.0, col(sheet_soft));
             let share_label = if app.share_working {
                 "生成中…"
             } else if shared {
-                if app.share_ok { "✓ 已复制，去微信粘贴" } else { "✗ 复制失败" }
+                if app.share_ok {
+                    "✓ 已复制，去微信粘贴"
+                } else {
+                    "✗ 复制失败"
+                }
             } else {
                 "分享活动"
             };
@@ -2202,7 +2399,11 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 FontId::proportional(13.5),
                 Color32::WHITE,
             );
-            let icon_w = if shared || app.share_working { 0.0 } else { 16.0 };
+            let icon_w = if shared || app.share_working {
+                0.0
+            } else {
+                16.0
+            };
             let sx = sr_.center().x - (icon_w + 6.0 + tg.size().x) / 2.0;
             let yc = sr_.center().y;
             if !shared {
@@ -2212,15 +2413,27 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 for (cx2, cy2) in [(6.2f32, 12.0), (17.4, 5.6), (17.4, 18.4)] {
                     p.circle_stroke(pt(cx2, cy2), 2.9 * sc, Stroke::new(1.6, col(c.text)));
                 }
-                p.line_segment([pt(8.9, 10.6), pt(14.7, 7.2)], Stroke::new(1.6, col(c.text)));
-                p.line_segment([pt(8.9, 13.4), pt(14.7, 16.8)], Stroke::new(1.6, col(c.text)));
+                p.line_segment(
+                    [pt(8.9, 10.6), pt(14.7, 7.2)],
+                    Stroke::new(1.6, col(c.text)),
+                );
+                p.line_segment(
+                    [pt(8.9, 13.4), pt(14.7, 16.8)],
+                    Stroke::new(1.6, col(c.text)),
+                );
             }
             p.text(
                 egui::pos2(sx + icon_w + 6.0 + tg.size().x / 2.0, yc),
                 Align2::CENTER_CENTER,
                 share_label,
                 FontId::proportional(13.5),
-                col(if app.share_working || !app.share_ok { c.secondary } else if shared { c.accent } else { c.text }),
+                col(if app.share_working || !app.share_ok {
+                    c.secondary
+                } else if shared {
+                    c.accent
+                } else {
+                    c.text
+                }),
             );
             if sresp.clicked() && !app.share_working {
                 app.share_working = true;
@@ -2236,7 +2449,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 egui::pos2(sr.right() - 12.0 - 17.0, sr.top() + 10.0 + 17.0),
                 egui::vec2(34.0, 34.0),
             );
-            let xresp = ui.interact(xr, egui::Id::new("sclose"), Sense::click());
+            let xresp = ui.interact(xr, egui::Id::unique("sclose"), Sense::click());
             p.circle_filled(xr.center(), 17.0, Color32::from_black_alpha(82));
             p.text(
                 xr.center(),
@@ -2250,10 +2463,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             }
         });
     // H5 关闭路径：✕ 钮 / 点遮罩 / Esc
-    if close
-        || backdrop_click
-        || ctx.input(|i| i.key_pressed(egui::Key::Escape))
-    {
+    if close || backdrop_click || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.detail = None;
     }
 }
@@ -2271,7 +2481,8 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
         for e in v.iter() {
             if calendar::key_of(e.start).starts_with(&pre) {
                 tot += 1;
-                if e.cancelled || now > e.end { // H5 口径：取消场视为已了结
+                if e.cancelled || now > e.end {
+                    // H5 口径：取消场视为已了结
                     done += 1;
                 } else if now >= e.start {
                     live += 1;
@@ -2344,7 +2555,7 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
             Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), 255)
         };
         let shadow_col = |al: f32| {
-            let m = |v: u8| ((v as f32 * al) as u8);
+            let m = |v: u8| (v as f32 * al) as u8;
             Color32::from_rgba_premultiplied(m(0xA8), m(0x44), m(0x3A), m(0xFF))
         };
         let ribbon = |p: &egui::Painter, dy: f32, col_at: &dyn Fn(f32) -> Color32| {
@@ -2356,11 +2567,17 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
                 let (dx, dyv) = (a.cos(), a.sin());
                 let col = col_at(t);
                 mesh.colored_vertex(
-                    egui::pos2(ctr.x + (r_mid + half_w) * dx, ctr.y + dy + (r_mid + half_w) * dyv),
+                    egui::pos2(
+                        ctr.x + (r_mid + half_w) * dx,
+                        ctr.y + dy + (r_mid + half_w) * dyv,
+                    ),
                     col,
                 );
                 mesh.colored_vertex(
-                    egui::pos2(ctr.x + (r_mid - half_w) * dx, ctr.y + dy + (r_mid - half_w) * dyv),
+                    egui::pos2(
+                        ctr.x + (r_mid - half_w) * dx,
+                        ctr.y + dy + (r_mid - half_w) * dyv,
+                    ),
                     col,
                 );
                 if i > 0 {
@@ -2406,35 +2623,38 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("已结束: ").size(12.0).color(c.secondary));
-        ui.label(RichText::new(done.to_string()).strong().size(12.0).color(c.accent));
+        ui.label(
+            RichText::new(done.to_string())
+                .strong()
+                .size(12.0)
+                .color(c.accent),
+        );
         if live > 0 {
-            ui.label(RichText::new(format!(" · 进行中: ")).size(12.0).color(c.secondary));
-            ui.label(RichText::new(live.to_string()).strong().size(12.0).color(c.accent));
+            ui.label(
+                RichText::new(format!(" · 进行中: "))
+                    .size(12.0)
+                    .color(c.secondary),
+            );
+            ui.label(
+                RichText::new(live.to_string())
+                    .strong()
+                    .size(12.0)
+                    .color(c.accent),
+            );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(tot.to_string()).strong().size(12.0).color(c.accent));
+            ui.label(
+                RichText::new(tot.to_string())
+                    .strong()
+                    .size(12.0)
+                    .color(c.accent),
+            );
             ui.label(RichText::new("本月: ").size(12.0).color(c.secondary));
         });
     });
 }
 
 // ── 导航 ────────────────────────────────────────────────────
-
-fn step_month(app: &mut App, delta: i32) {
-    let mut y = app.y;
-    let mut m = i32::try_from(app.m).unwrap_or(1) + delta;
-    if m < 1 {
-        m = 12;
-        y -= 1;
-    }
-    if m > 12 {
-        m = 1;
-        y += 1;
-    }
-    app.y = y;
-    app.m = m as u32;
-    app.resel();
-}
 
 fn jump_to_key(app: &mut App, key: &str) {
     let y: i64 = key[0..4].parse().unwrap_or(2026);
@@ -2449,9 +2669,18 @@ fn jump_to_key(app: &mut App, key: &str) {
 #[derive(Clone, Debug)]
 pub(crate) enum ProgRow {
     /// 表格行：时间 | 事项 | 人员
-    Table { t: String, item: String, who: String },
+    Table {
+        t: String,
+        item: String,
+        who: String,
+    },
     /// 整行：cls = hi(accent) / muted(圣餐) / ink(正文)；ind = 缩进 16px
-    Full { txt: String, hi: bool, muted: bool, ind: bool },
+    Full {
+        txt: String,
+        hi: bool,
+        muted: bool,
+        ind: bool,
+    },
 }
 
 /// H5 progRows：首行=讲道人；「事项 时间 · 角色 人员」拆表；场地及预备拆条缩进；
@@ -2469,7 +2698,11 @@ pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
         let b = ln.as_bytes();
         let mut span: Option<(usize, usize)> = None;
         for i in 0..b.len().saturating_sub(4) {
-            if b[i].is_ascii_digit() && b[i + 1] == b':' && b[i + 2].is_ascii_digit() && b[i + 3].is_ascii_digit() {
+            if b[i].is_ascii_digit()
+                && b[i + 1] == b':'
+                && b[i + 2].is_ascii_digit()
+                && b[i + 3].is_ascii_digit()
+            {
                 // 已命中 h:mm，向后找分隔与第二个时间
                 let mut j = i + 4;
                 while j < b.len() && (b[j] == b' ' || b[j] == b'-') {
@@ -2513,10 +2746,7 @@ pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
                     .iter()
                     .find(|r| {
                         px.starts_with(**r)
-                            && px[r.len()..]
-                                .chars()
-                                .next()
-                                .map_or(false, |c| c == ' ')
+                            && px[r.len()..].chars().next().map_or(false, |c| c == ' ')
                     })
                     .copied();
                 if let Some(r) = role {
@@ -2533,7 +2763,10 @@ pub(crate) fn prog_rows(prog: &str) -> (String, Vec<ProgRow>) {
                     });
                 }
             }
-        } else if let Some(prep) = ln.strip_prefix("场地及预备：").or(ln.strip_prefix("场地及预备:")) {
+        } else if let Some(prep) = ln
+            .strip_prefix("场地及预备：")
+            .or(ln.strip_prefix("场地及预备:"))
+        {
             rows.push(ProgRow::Full {
                 txt: "场地及预备：".to_owned(),
                 hi: false,

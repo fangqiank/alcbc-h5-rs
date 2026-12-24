@@ -38,7 +38,9 @@ fn img_dir() -> Option<std::path::PathBuf> {
 }
 
 fn read_disk(uri: &str) -> Option<Vec<u8>> {
-    std::fs::read(img_dir()?.join(hash_uri(uri))).ok().filter(|b| !b.is_empty())
+    std::fs::read(img_dir()?.join(hash_uri(uri)))
+        .ok()
+        .filter(|b| !b.is_empty())
 }
 
 fn write_disk(uri: &str, bytes: &[u8]) {
@@ -74,7 +76,10 @@ impl BytesLoader for DiskHttpLoader {
         // 磁盘命中：秒出，且写进内存缓存
         if let Some(bytes) = read_disk(uri) {
             eprintln!("[imgcache] 磁盘命中 {uri}");
-            let f = File { bytes: bytes.into(), mime: None };
+            let f = File {
+                bytes: bytes.into(),
+                mime: None,
+            };
             cache.insert(uri.to_owned(), Poll::Ready(Ok(f.clone())));
             return Ok(BytesPoll::Ready {
                 size: None,
@@ -93,11 +98,15 @@ impl BytesLoader for DiskHttpLoader {
         std::thread::spawn(move || {
             let result = crate::data::http_get(&uri, 30, 20 << 20).map(|v| {
                 write_disk(&uri, &v);
-                File { bytes: v.into(), mime: None }
+                File {
+                    bytes: v.into(),
+                    mime: None,
+                }
             });
             let repaint = {
                 let mut cache = cache.lock();
-                if let std::collections::hash_map::Entry::Occupied(mut e) = cache.entry(uri.clone()) {
+                if let std::collections::hash_map::Entry::Occupied(mut e) = cache.entry(uri.clone())
+                {
                     *e.get_mut() = Poll::Ready(match result {
                         Ok(f) => Ok(f),
                         Err(e) => Err(e),

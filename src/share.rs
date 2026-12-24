@@ -7,13 +7,6 @@ use fontdue::Font;
 use crate::calendar;
 use crate::data::Event;
 
-const W: u32 = 900;
-const H: u32 = 420;
-const BG: [u8; 3] = [0x12, 0x14, 0x1B];
-const ACCENT: [u8; 3] = [0xC9, 0x55, 0x3F];
-const TEXT: [u8; 3] = [0xE8, 0xE6, 0xE1];
-const SECONDARY: [u8; 3] = [0xA8, 0xA4, 0x9B];
-
 /// 按候选路径找带 CJK 的单字体（Win/macOS/Linux 系统字体；ttc 取第一个 face）
 fn load_font() -> Result<Font, String> {
     const CANDIDATES: [&str; 8] = [
@@ -41,115 +34,6 @@ fn load_font() -> Result<Font, String> {
         }
     }
     Err("no CJK font found".into())
-}
-
-/// 逐字符光栅化一行文字，blit 到画布；返回新 x 起点
-fn draw_line(
-    canvas: &mut [u8],
-    font: &Font,
-    text: &str,
-    px: f32,
-    x0: u32,
-    y0: u32,
-    color: [u8; 3],
-) {
-    let mut pen_x: i32 = x0 as i32;
-    for ch in text.chars() {
-        let (metrics, bitmap) = font.rasterize(ch, px);
-        let gx: i32 = pen_x + metrics.xmin;
-        let gy: i32 = y0 as i32 - (metrics.ymin + metrics.height as i32); // 位图顶 = 基线 -（ymin+高）
-        let mw = (metrics.width.max(1)) as i32;
-        for (i, alpha) in bitmap.iter().enumerate() {
-            if *alpha == 0 {
-                continue;
-            }
-            let px_x = gx + i as i32 % mw;
-            let px_y = gy + i as i32 / mw;
-            if px_x < 0 || px_y < 0 || px_x >= W as i32 || px_y >= H as i32 {
-                continue;
-            }
-            let idx = ((px_y as u32 * W + px_x as u32) * 4) as usize;
-            for k in 0..3 {
-                canvas[idx + k] = (u16::from(canvas[idx + k])
-                    * (255 - u16::from(*alpha))
-                    / 255
-                    + u16::from(color[k]) * u16::from(*alpha) / 255)
-                    as u8;
-            }
-            canvas[idx + 3] = canvas[idx + 3].max(*alpha);
-        }
-        pen_x += metrics.advance_width.round() as i32;
-    }
-}
-
-/// 事件 → 分享卡 PNG（RGBA bytes）
-#[must_use]
-pub fn share_png(ev: &Event) -> Vec<u8> {
-    let mut canvas = vec![0u8; (W * H * 4) as usize];
-    for px in canvas.chunks_exact_mut(4) {
-        px[0] = BG[0];
-        px[1] = BG[1];
-        px[2] = BG[2];
-        px[3] = 255;
-    }
-    let Ok(font) = load_font() else {
-        // 无字体也要出图：纯色卡（含 logo 色条），微信至少能收到一张图
-        return canvas_to_png(&canvas);
-    };
-    // 左侧强调竖条
-    for y in 0..H {
-        for x in 0..14 {
-            let idx = ((y * W + x) * 4) as usize;
-            canvas[idx] = ACCENT[0];
-            canvas[idx + 1] = ACCENT[1];
-            canvas[idx + 2] = ACCENT[2];
-        }
-    }
-    // 顶部 kicker
-    draw_line(&mut canvas, &font, "丰盛华人浸信会 · 主日讲道", 26.0, 56, 70, SECONDARY);
-    // 标题（超长截断）
-    let mut title = ev.title.clone();
-    while title.chars().count() > 18 {
-        title.pop();
-    }
-    draw_line(&mut canvas, &font, &title, 58.0, 56, 140, TEXT);
-    // 时间行
-    let same_day = calendar::key_of(ev.start) == calendar::key_of(ev.end);
-    let time_text = if same_day {
-        format!(
-            "{}月{}日（{}）{}",
-            &calendar::key_of(ev.start)[5..7].parse::<u32>().unwrap_or(0),
-            &calendar::key_of(ev.start)[8..].parse::<u32>().unwrap_or(0),
-            ["日", "一", "二", "三", "四", "五", "六"]
-                [calendar::weekday_from_key(&calendar::key_of(ev.start))],
-            calendar::time_of(ev.start)
-        )
-    } else {
-        format!(
-            "{}月{}日 – {}月{}日",
-            &calendar::key_of(ev.start)[5..7].parse::<u32>().unwrap_or(0),
-            &calendar::key_of(ev.start)[8..].parse::<u32>().unwrap_or(0),
-            &calendar::key_of(ev.end)[5..7].parse::<u32>().unwrap_or(0),
-            &calendar::key_of(ev.end)[8..].parse::<u32>().unwrap_or(0)
-        )
-    };
-    draw_line(&mut canvas, &font, &time_text, 32.0, 56, 240, ACCENT);
-    if !ev.subtitle.is_empty() {
-        draw_line(&mut canvas, &font, &ev.subtitle, 28.0, 56, 296, SECONDARY);
-    }
-    if !ev.location.is_empty() {
-        draw_line(&mut canvas, &font, &ev.location, 28.0, 56, 348, SECONDARY);
-    }
-    canvas_to_png(&canvas)
-}
-
-fn canvas_to_png(rgba: &[u8]) -> Vec<u8> {
-    let img = image::RgbaImage::from_raw(W, H, rgba.to_vec()).expect("canvas size");
-    let mut out = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(img)
-        .write_to(&mut out, image::ImageFormat::Png)
-        .expect("png encode");
-    out.into_inner()
 }
 
 // ============ H5 buildCardImage 同款活动卡（720px 白底）============
@@ -221,8 +105,7 @@ fn blit_line(
             }
             let idx = ((px_y as u32 * cw + px_x as u32) * 4) as usize;
             for k in 0..3 {
-                canvas[idx + k] = (u16::from(canvas[idx + k]) * (255 - u16::from(*alpha))
-                    / 255
+                canvas[idx + k] = (u16::from(canvas[idx + k]) * (255 - u16::from(*alpha)) / 255
                     + u16::from(color[k]) * u16::from(*alpha) / 255)
                     as u8;
             }
@@ -296,7 +179,11 @@ fn blit_img(
             let skip = inside_corner(pxx < rad as u32, rad as f32, rad as f32)
                 || inside_corner(pxx >= iw - rad as u32, iw as f32 - rad as f32, rad as f32)
                 || inside_corner(py < rad as u32, rad as f32, ih as f32 - rad as f32)
-                || inside_corner(py >= ih - rad as u32, iw as f32 - rad as f32, ih as f32 - rad as f32);
+                || inside_corner(
+                    py >= ih - rad as u32,
+                    iw as f32 - rad as f32,
+                    ih as f32 - rad as f32,
+                );
             if skip {
                 continue;
             }
@@ -304,10 +191,8 @@ fn blit_img(
             let src = img.get_pixel(pxx, py).0;
             let alpha = src[3];
             for k in 0..3 {
-                canvas[idx + k] = (u16::from(canvas[idx + k]) * (255 - u16::from(alpha))
-                    / 255
-                    + u16::from(src[k]) * u16::from(alpha)
-                    / 255)
+                canvas[idx + k] = (u16::from(canvas[idx + k]) * (255 - u16::from(alpha)) / 255
+                    + u16::from(src[k]) * u16::from(alpha) / 255)
                     as u8;
             }
             canvas[idx + 3] = canvas[idx + 3].max(alpha);
@@ -335,18 +220,18 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         return Vec::new();
     };
     let key = calendar::key_of(ev.start);
-    let col = [
-        ev.color.r(),
-        ev.color.g(),
-        ev.color.b(),
-    ];
+    let col = [ev.color.r(), ev.color.g(), ev.color.b()];
     let sub = ev.subtitle.clone();
     let day_num = key[8..].trim_start_matches('0').to_owned();
     let month_num = key[5..7].trim_start_matches('0').to_owned();
     let mon_txt = format!(
         "{}月{}",
         month_num,
-        if sub.is_empty() { String::new() } else { format!(" · {sub}") }
+        if sub.is_empty() {
+            String::new()
+        } else {
+            format!(" · {sub}")
+        }
     );
     let cw = CW - PAD * 2;
     // hero 文案
@@ -354,7 +239,11 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         "{} {}{}{}",
         key.replace('-', "/"),
         crate::ui::time_span(ev),
-        if ev.location.is_empty() { String::new() } else { format!(" · {}", ev.location) },
+        if ev.location.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", ev.location)
+        },
         crate::ui::mode_suffix(ev),
     ));
     // H5 fitLine：超宽截断加 …
@@ -385,9 +274,21 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
             match r {
                 crate::ui::ProgRow::Table { t, item, who } => {
                     prog_h += 34.0 + 12.0;
-                    prog_rows_rendered.push((true, t.clone(), item.clone(), who.clone(), false, false));
+                    prog_rows_rendered.push((
+                        true,
+                        t.clone(),
+                        item.clone(),
+                        who.clone(),
+                        false,
+                        false,
+                    ));
                 }
-                crate::ui::ProgRow::Full { txt, hi, muted, ind } => {
+                crate::ui::ProgRow::Full {
+                    txt,
+                    hi,
+                    muted,
+                    ind,
+                } => {
                     let lns = wrap_line(&font, &sanitize(txt), 24.0, cw as f32 - 48.0, 2);
                     prog_h += lns.len() as f32 * 34.0 + 12.0;
                     prog_rows_rendered.push((
@@ -406,14 +307,25 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         prog_h += 8.0;
     }
     // 双卡
-    let v_time = sanitize(&format!("{} {}", key.replace('-', "/"), crate::ui::time_span(ev)));
-    let v_loc = sanitize(&if ev.location.is_empty() { "—".to_owned() } else { ev.location.clone() });
+    let v_time = sanitize(&format!(
+        "{} {}",
+        key.replace('-', "/"),
+        crate::ui::time_span(ev)
+    ));
+    let v_loc = sanitize(&if ev.location.is_empty() {
+        "—".to_owned()
+    } else {
+        ev.location.clone()
+    });
     let ct_w = ((cw - 20) / 2) as f32;
     let t_lines = wrap_line(&font, &v_time, 24.0, ct_w - 44.0, 2);
     let l_lines = wrap_line(&font, &v_loc, 24.0, ct_w - 44.0, 2);
     let card_h = 20.0 + 28.0 + 6.0 + t_lines.len().max(l_lines.len()) as f32 * 34.0 + 20.0;
     // 海报（非节目单活动才有）
-    let pic = poster.as_ref().map(|b| image::load_from_memory(b).ok()).flatten();
+    let pic = poster
+        .as_ref()
+        .map(|b| image::load_from_memory(b).ok())
+        .flatten();
     let pic = pic.map(|d| d.to_rgba8());
     let (pic_w, pic_h) = pic.as_ref().map_or((0.0, 0.0), |img| {
         let (iw, ih) = img.dimensions();
@@ -451,7 +363,17 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         }
     }
     // hero 文字
-    blit_line(&mut canvas, CW, chh, &font, &meta_txt, 22.0, PAD, 38 + 18, [255, 255, 255]);
+    blit_line(
+        &mut canvas,
+        CW,
+        chh,
+        &font,
+        &meta_txt,
+        22.0,
+        PAD,
+        38 + 18,
+        [255, 255, 255],
+    );
     let my_top = 38.0 + 28.0 + 16.0;
     blit_line(
         &mut canvas,
@@ -516,7 +438,17 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
     );
     rounded_rect(&mut canvas, CW, chh, r_time, 12.0, SOFT);
     rounded_rect(&mut canvas, CW, chh, r_loc, 12.0, SOFT);
-    blit_line(&mut canvas, CW, chh, &font, "时间", 22.0, PAD + 22, (y + 40.0) as u32, MUT);
+    blit_line(
+        &mut canvas,
+        CW,
+        chh,
+        &font,
+        "时间",
+        22.0,
+        PAD + 22,
+        (y + 40.0) as u32,
+        MUT,
+    );
     blit_line(
         &mut canvas,
         CW,
@@ -529,7 +461,17 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
         MUT,
     );
     for (i, ln) in t_lines.iter().enumerate() {
-        blit_line(&mut canvas, CW, chh, &font, ln, 24.0, PAD + 22, (y + 74.0) as u32 + (i as f32 * 34.0) as u32, INK);
+        blit_line(
+            &mut canvas,
+            CW,
+            chh,
+            &font,
+            ln,
+            24.0,
+            PAD + 22,
+            (y + 74.0) as u32 + (i as f32 * 34.0) as u32,
+            INK,
+        );
     }
     for (i, ln) in l_lines.iter().enumerate() {
         blit_line(
@@ -547,12 +489,23 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
     y += card_h + 16.0;
     // 节目单
     if prog_h > 0.0 {
-        let pr = egui::Rect::from_min_size(egui::pos2(PAD as f32, y), egui::vec2(cw as f32, prog_h));
+        let pr =
+            egui::Rect::from_min_size(egui::pos2(PAD as f32, y), egui::vec2(cw as f32, prog_h));
         rounded_rect(&mut canvas, CW, chh, pr, 12.0, SOFT);
         let px0 = PAD + 24;
         let mut pyy = y + 24.0;
         for (i, ln) in prog_first.iter().enumerate() {
-            blit_line(&mut canvas, CW, chh, &font, ln, 25.0, px0, (pyy + 20.0) as u32 + (i as f32 * 38.0) as u32, ACC);
+            blit_line(
+                &mut canvas,
+                CW,
+                chh,
+                &font,
+                ln,
+                25.0,
+                px0,
+                (pyy + 20.0) as u32 + (i as f32 * 38.0) as u32,
+                ACC,
+            );
         }
         pyy += prog_first.len() as f32 * 38.0 + 14.0;
         for (ri, r) in prog_rows_rendered.iter().enumerate() {
@@ -568,14 +521,54 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
             }
             let (table, t, item, who, hi, ind) = (r.0, &r.1, &r.2, &r.3, r.4, r.5);
             if table {
-                blit_line(&mut canvas, CW, chh, &font, &sanitize(t), 24.0, px0, (pyy + 20.0) as u32, MUT);
-                blit_line(&mut canvas, CW, chh, &font, &sanitize(item), 24.0, px0 + 190, (pyy + 20.0) as u32, INK);
-                blit_line(&mut canvas, CW, chh, &font, &sanitize(who), 24.0, px0 + 330, (pyy + 20.0) as u32, INK);
+                blit_line(
+                    &mut canvas,
+                    CW,
+                    chh,
+                    &font,
+                    &sanitize(t),
+                    24.0,
+                    px0,
+                    (pyy + 20.0) as u32,
+                    MUT,
+                );
+                blit_line(
+                    &mut canvas,
+                    CW,
+                    chh,
+                    &font,
+                    &sanitize(item),
+                    24.0,
+                    px0 + 190,
+                    (pyy + 20.0) as u32,
+                    INK,
+                );
+                blit_line(
+                    &mut canvas,
+                    CW,
+                    chh,
+                    &font,
+                    &sanitize(who),
+                    24.0,
+                    px0 + 330,
+                    (pyy + 20.0) as u32,
+                    INK,
+                );
                 pyy += 34.0 + 12.0;
             } else {
                 let ccol = if hi { ACC } else { INK };
                 let xx = px0 + if ind { 26 } else { 0 };
-                blit_line(&mut canvas, CW, chh, &font, &sanitize(item), 24.0, xx, (pyy + 20.0) as u32, ccol);
+                blit_line(
+                    &mut canvas,
+                    CW,
+                    chh,
+                    &font,
+                    &sanitize(item),
+                    24.0,
+                    xx,
+                    (pyy + 20.0) as u32,
+                    ccol,
+                );
                 pyy += 34.0 + 12.0;
             }
             let _ = who;
@@ -598,7 +591,8 @@ pub fn card_png(ev: &Event, poster: Option<Vec<u8>>) -> Vec<u8> {
             let sc = (230.0 / iw as f32).min(165.0 / ih as f32);
             let nw = (iw as f32 * sc) as u32;
             let nh = (ih as f32 * sc) as u32;
-            let resized = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Lanczos3);
+            let resized =
+                image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Lanczos3);
             blit_img(
                 &mut canvas,
                 CW,
@@ -700,7 +694,9 @@ pub fn share_to_clipboard(ev: &Event) -> Result<(), String> {
     if png.is_empty() {
         return Err("no font".into());
     }
-    let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+    let img = image::load_from_memory(&png)
+        .map_err(|e| e.to_string())?
+        .to_rgba8();
     let (w, h) = img.dimensions();
     let data = arboard::ImageData {
         width: w as usize,
@@ -723,7 +719,9 @@ mod tests {
         let evs = crate::data::parse(&text).expect("parse");
         let ev = evs
             .iter()
-            .find(|e| e.title.contains("主日敬拜") && crate::calendar::key_of(e.start) == "2026-12-13")
+            .find(|e| {
+                e.title.contains("主日敬拜") && crate::calendar::key_of(e.start) == "2026-12-13"
+            })
             .expect("worship event");
         let m = crate::data::fetch_worship().expect("worship");
         super::set_worship(m);
@@ -743,7 +741,11 @@ mod poster_test {
         let evs = crate::data::parse(&text).expect("parse");
         let ev = evs
             .iter()
-            .find(|e| !e.title.contains("主日敬拜") && !e.image.is_empty() && crate::calendar::key_of(e.start) == "2026-12-03")
+            .find(|e| {
+                !e.title.contains("主日敬拜")
+                    && !e.image.is_empty()
+                    && crate::calendar::key_of(e.start) == "2026-12-03"
+            })
             .expect("poster event");
         let poster = crate::data::http_get(&ev.image, 20, 10 << 20).ok();
         let png = super::card_png(ev, poster);

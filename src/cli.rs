@@ -12,7 +12,6 @@ use std::io::Write as _;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_USAGE: i32 = 2;
-pub const EXIT_AMBIGUOUS: i32 = 3;
 pub const EXIT_MISSING: i32 = 4; // 资源不存在 / 网络不可达
 pub const EXIT_IO: i32 = 5;
 
@@ -68,7 +67,10 @@ pub const COMMANDS: &[CmdSpec] = &[
         name: "export-ics",
         summary: "把活动导出为日历 .ics 文件（写操作：--dry-run 预览 / --yes 落盘 + 操作日志）",
         args: &[
-            ("<event-id>", "活动 ID（query-events JSON 里的 id 字段，如 812345_0）"),
+            (
+                "<event-id>",
+                "活动 ID（query-events JSON 里的 id 字段，如 812345_0）",
+            ),
             ("--out <PATH>", "输出路径（缺省 %TEMP%/alcbc-event.ics）"),
             ("--dry-run", "只打印预览（将写哪里/多大），不落盘"),
             ("--yes", "确认执行写操作"),
@@ -106,7 +108,9 @@ pub fn agent_md() -> String {
     s.push_str("- 所有命令支持 `--json`：stdout 严格 JSON；进度/警告日志走 stderr\n");
     s.push_str("- 退出码：`0` 成功 · `2` 参数错误 · `3` 结果歧义需人工选择 · `4` 资源不存在/网络不可达 · `5` I/O 错误\n");
     s.push_str("- 写操作护栏：先 `--dry-run` 看预览，实际执行必须显式 `--yes`；每次落盘追加一行 JSON 操作日志（`%TEMP%/alcbc-cli.log`）\n");
-    s.push_str("- 网络失败输出 `{\"error\": \"...\"}` 并退出码 4；数据拉取直连失败自动回落本地代理\n\n");
+    s.push_str(
+        "- 网络失败输出 `{\"error\": \"...\"}` 并退出码 4；数据拉取直连失败自动回落本地代理\n\n",
+    );
     s.push_str("## 命令\n");
     for c in COMMANDS {
         s.push_str(&format!("\n### {} — {}\n\n", c.name, c.summary));
@@ -241,7 +245,9 @@ fn cmd_query_events(args: &[String]) -> i32 {
     if !month.is_empty() && (month.len() != 7 || month.as_bytes()[4] != b'-') {
         return usage_exit("--month 需要 YYYY-MM 格式");
     }
-    if !date.is_empty() && (date.len() != 10 || date.as_bytes()[4] != b'-' || date.as_bytes()[7] != b'-') {
+    if !date.is_empty()
+        && (date.len() != 10 || date.as_bytes()[4] != b'-' || date.as_bytes()[7] != b'-')
+    {
         return usage_exit("--date 需要 YYYY-MM-DD 格式");
     }
     let evs = match data::fetch_all() {
@@ -257,7 +263,10 @@ fn cmd_query_events(args: &[String]) -> i32 {
         .map(event_json)
         .collect();
     if json {
-        println!("{}", serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into())
+        );
     } else {
         for it in &items {
             println!(
@@ -267,7 +276,11 @@ fn cmd_query_events(args: &[String]) -> i32 {
                 it["end"].as_str().unwrap_or("?"),
                 it["title"].as_str().unwrap_or("?"),
                 it["location"].as_str().unwrap_or(""),
-                if it["cancelled"].as_bool() == Some(true) { "  ✕已取消" } else { "" }
+                if it["cancelled"].as_bool() == Some(true) {
+                    "  ✕已取消"
+                } else {
+                    ""
+                }
             );
         }
         eprintln!("共 {} 条", items.len());
@@ -297,7 +310,10 @@ fn cmd_query_sermons(args: &[String]) -> i32 {
         })
         .collect();
     if json {
-        println!("{}", serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into())
+        );
     } else {
         for (i, it) in items.iter().enumerate() {
             println!(
@@ -332,7 +348,10 @@ fn cmd_query_worship(args: &[String]) -> i32 {
             .iter()
             .map(|k| serde_json::json!({ "date": k, "text": map[*k] }))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".into())
+        );
     } else {
         for k in keys {
             println!("=== {k} ===\n{}\n", map[k]);
@@ -365,7 +384,10 @@ fn cmd_export_ics(args: &[String]) -> i32 {
         Err(e) => return offline_exit(&e),
     };
     let Some(ev) = evs.iter().find(|e| e.id == id) else {
-        println!("{}", serde_json::json!({ "error": format!("event {id} not found") }));
+        println!(
+            "{}",
+            serde_json::json!({ "error": format!("event {id} not found") })
+        );
         return EXIT_MISSING;
     };
     let content = data::build_ics(ev);
@@ -376,7 +398,10 @@ fn cmd_export_ics(args: &[String]) -> i32 {
             "bytes": content.len(),
             "event": event_json(ev),
         });
-        println!("{}", serde_json::to_string_pretty(&preview).unwrap_or_else(|_| "{}".into()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&preview).unwrap_or_else(|_| "{}".into())
+        );
         return EXIT_OK;
     }
     if !yes {
@@ -398,7 +423,11 @@ fn cmd_export_ics(args: &[String]) -> i32 {
             "bytes": content.len(),
         })
     );
-    match std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+    {
         Ok(mut f) => {
             if let Err(e) = f.write_all(line.as_bytes()) {
                 eprintln!("[warn] 操作日志写入失败: {e}");
@@ -467,7 +496,10 @@ fn help_text(focus: Option<&str>) -> String {
 
 fn parse_gui(args: &[String]) -> Result<GuiOpts, String> {
     let mut o = GuiOpts::default();
-    for (k, v) in split_flags(args, &["--view", "--theme", "--date", "--open-event", "--play"]) {
+    for (k, v) in split_flags(
+        args,
+        &["--view", "--theme", "--date", "--open-event", "--play"],
+    ) {
         let v = v.ok_or_else(|| format!("{k} 需要一个值"))?;
         match k.as_str() {
             "--view" => {
@@ -521,18 +553,27 @@ mod tests {
     fn agent_doc_sync() {
         // 文档与代码同步：提交进仓库的 agent.md 必须与 agent_md() 逐字一致
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/agent.md");
-        let on_disk = std::fs::read_to_string(path).expect("agent.md 缺失——跑 cargo run -- agent-md 生成并提交");
-        assert_eq!(on_disk, agent_md(), "agent.md 与代码定义漂移——跑 cargo run -- agent-md 重新生成");
+        let on_disk = std::fs::read_to_string(path)
+            .expect("agent.md 缺失——跑 cargo run -- agent-md 生成并提交");
+        assert_eq!(
+            on_disk,
+            agent_md(),
+            "agent.md 与代码定义漂移——跑 cargo run -- agent-md 重新生成"
+        );
     }
 
     #[test]
     fn gui_flags_parse() {
         let o = parse_gui(&[
-            "--view".into(), "preach".into(),
+            "--view".into(),
+            "preach".into(),
             "--theme=dark".into(),
-            "--date".into(), "2026-12-13".into(),
-            "--open-event".into(), "812345_0".into(),
-            "--play".into(), "2".into(),
+            "--date".into(),
+            "2026-12-13".into(),
+            "--open-event".into(),
+            "812345_0".into(),
+            "--play".into(),
+            "2".into(),
         ])
         .expect("parse");
         assert_eq!(o.view, Some(View::Preach));
@@ -552,7 +593,13 @@ mod tests {
     #[test]
     fn split_flags_forms() {
         // 只有声明的旗标吃值；裸旗标后的 token 保持位置参数
-        let args = ["--a=1".into(), "--b".into(), "2".into(), "--c".into(), "pos".into()];
+        let args = [
+            "--a=1".into(),
+            "--b".into(),
+            "2".into(),
+            "--c".into(),
+            "pos".into(),
+        ];
         let f = split_flags(&args, &["--b"]);
         assert_eq!(f[0], ("--a".into(), Some("1".into())));
         assert_eq!(f[1], ("--b".into(), Some("2".into())));
