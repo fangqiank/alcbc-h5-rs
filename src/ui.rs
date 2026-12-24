@@ -54,16 +54,25 @@ fn month_events(app: &App) -> Vec<Event> {
         .unwrap_or_default()
 }
 
-/// 外链走系统浏览器（对齐 alcbc-tauri on_navigation 行为）
+/// 外链走系统浏览器（对齐 alcbc-tauri on_navigation 行为）；https 白名单：
+/// 数据源之外的 URL 一律拒开，防协议滥用
 fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        eprintln!("[open_url] blocked non-https url: {url}");
+        return;
+    }
+    open_system(url);
+}
+
+/// 本地文件/系统目标直开默认应用（ics 临时文件等），不经 https 白名单。
+/// Windows 用 explorer 而非 cmd /C start——不经过 shell 解析
+fn open_system(target: &str) {
     #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
+    let _ = std::process::Command::new("explorer").arg(target).spawn();
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    let _ = std::process::Command::new("open").arg(target).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let _ = std::process::Command::new("xdg-open").arg(target).spawn();
 }
 
 fn header(ui: &mut egui::Ui, c: &crate::theme::Colors, text: &str) {
@@ -2131,7 +2140,10 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                     if ev.location.is_empty() {
                         None
                     } else {
-                        Some(format!("https://maps.google.com/?q={}", &ev.location))
+                        Some(format!(
+                            "https://maps.google.com/?q={}",
+                            crate::data::url_encode(&ev.location)
+                        ))
                     },
                     1u8,
                 ),
@@ -2373,7 +2385,7 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 let ics = crate::data::build_ics(&ev);
                 let path = std::env::temp_dir().join("alcbc-event.ics");
                 let _ = std::fs::write(&path, ics);
-                open_url(&path.to_string_lossy());
+                open_system(&path.to_string_lossy());
             }
             // 分享活动：桌面兜底 = 复制深链到剪贴板（H5 桌面路径同款；按钮文字反馈 2.6s）
             let sr_ = egui::Rect::from_min_size(

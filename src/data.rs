@@ -420,7 +420,7 @@ fn num_i64(v: Option<&serde_json::Value>) -> Option<i64> {
     }
 }
 
-/// H5 stripHtml 同款：剥标签（实体罕见，不解码也不影响阅读）
+/// H5 stripHtml 同款：剥标签 + HTML 实体解码（WordPress 输出常见 &amp;/&nbsp;/数字实体）
 fn strip_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
@@ -432,7 +432,78 @@ fn strip_html(s: &str) -> String {
             _ => {}
         }
     }
-    out.trim().to_owned()
+    decode_entities(out.trim())
+}
+
+/// 最小 HTML 实体解码：常用命名实体 + 数字/十六进制实体。放最后跑，
+/// 避免解码出 <tag> 被二次当标签
+fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_owned();
+    }
+    const NAMED: [(&str, char); 12] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+        ("&nbsp;", '\u{00A0}'),
+        ("&copy;", '\u{00A9}'),
+        ("&reg;", '\u{00AE}'),
+        ("&hellip;", '\u{2026}'),
+        ("&mdash;", '\u{2014}'),
+        ("&ndash;", '\u{2013}'),
+        ("&middot;", '\u{00B7}'),
+    ];
+    let mut out = String::with_capacity(s.len());
+    let cs: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '&' {
+            let rest: String = cs[i..].iter().collect();
+            if let Some((ent, ch)) = NAMED.iter().find(|(e, _)| rest.starts_with(e)) {
+                out.push(*ch);
+                i += ent.chars().count();
+                continue;
+            }
+            if cs.get(i + 1) == Some(&'#') {
+                // &#123; 十进制 / &#x1F; 十六进制，8 字符内必须闭合，防悬空 & 撑爆
+                let end = (i + 2..(i + 10).min(cs.len())).find(|&j| cs[j] == ';');
+                if let Some(j) = end {
+                    let body: String = cs[i + 2..j].iter().collect();
+                    let parsed = if let Some(hex) =
+                        body.strip_prefix('x').or_else(|| body.strip_prefix('X'))
+                    {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        body.parse::<u32>().ok()
+                    };
+                    if let Some(ch) = parsed.and_then(char::from_u32) {
+                        out.push(ch);
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(cs[i]);
+        i += 1;
+    }
+    out
+}
+
+/// RFC3986 query 段编码：unreserved 之外全百分号化（地图 q 参数等）
+pub(crate) fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// 卡尔加里墙上时间（固定 UTC-6，与 H5 同口径）→ RFC5545 漂浮时间（无 Z 后缀）：
@@ -579,6 +650,23 @@ mod tests {
                 "fold split a char"
             );
         }
+    }
+
+    #[test]
+    fn sanitize_entities_and_url() {
+        // 命名实体 + 数字/十六进制实体 + 悬空 & 原样保留
+        assert_eq!(
+            decode_entities("A &amp; B&nbsp;&lt;x&gt;&#39;&#x2713;&oops"),
+            "A & B\u{00A0}<x>'✓&oops"
+        );
+        // 剥标签后解码：&#60; 不会被二次当标签
+        assert_eq!(strip_html("<p>a&lt;b&gt;</p>"), "a<b>");
+        // URL 编码：空格/#/中文
+        assert_eq!(
+            url_encode("#212, 240 Midpark Way SE"),
+            "%23212%2C%20240%20Midpark%20Way%20SE"
+        );
+        assert_eq!(url_encode("神"), "%E7%A5%9E");
     }
 
     #[test]
