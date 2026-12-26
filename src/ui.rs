@@ -718,7 +718,7 @@ fn cal_view(app: &mut App, ui: &mut egui::Ui) {
                 cal_card(ui, &c, ev, now, &mut open);
                 ui.add_space(0.0); // H5 calmode：相邻卡贴合 -1px 并边，成连续列表
                 if open {
-                    app.detail = Some(ev.clone());
+                    app.detail = Some((*ev).clone());
                     if ev.title.contains("主日敬拜") {
                         app.start_worship();
                     }
@@ -759,43 +759,247 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
             ui.label(RichText::new("本月暂无活动。").color(c.dim));
             return;
         }
-        let mut last_key = String::new();
+        // 时间轴（H5 v302 同日多场终稿）：竖轴居中，天卡按 parity 交替左右；
+        // 多场天不左右分列，全部卡堆该天常规一侧，首卡=彩底日期头，
+        // 其余卡=同厚纯色带，卡间 12px，共享同一节点
+        let mut days: Vec<(String, Vec<&Event>)> = Vec::new();
         for ev in &evs {
             let k = calendar::key_of(ev.start);
-            if k != last_key {
-                last_key = k.clone();
-                let w = calendar::weekday_from_key(&k);
-                ui.add_space(10.0);
-                // H5 .dhead：12.5px 加粗 muted，「· 今天」用 live 色
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}月{}日 周{}",
-                            k[5..7].parse::<u32>().unwrap_or(0),
-                            k[8..].parse::<u32>().unwrap_or(0),
-                            WN[w]
-                        ))
-                        .strong()
-                        .size(12.5)
-                        .color(c.secondary),
-                    );
-                    if k == today_key {
-                        ui.label(RichText::new("· 今天").strong().size(12.5).color(c.live));
-                    }
-                });
-                ui.add_space(6.0);
-            }
-            let mut open = false;
-            event_card(ui, &c, ev, now, &mut open);
-            ui.add_space(6.0);
-            if open {
-                app.detail = Some(ev.clone());
-                if ev.title.contains("主日敬拜") {
-                    app.start_worship();
-                }
+            match days.last_mut() {
+                Some((lk, v)) if *lk == k => v.push(ev),
+                _ => days.push((k, vec![ev])),
             }
         }
+        let w = ui.available_width();
+        let cw = w / 2.0 - 24.0; // H5 .tl-day width:calc(50% - 24px)
+        let axis_x = ui.cursor().left() + w / 2.0;
+        // 间距全部显式控制（H5：日期头/色带与卡体连体无缝，卡间 12px，天间 22px）
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut nodes: Vec<(f32, Color32, bool)> = Vec::new(); // (天顶 y，首场色，是否今天)
+        let mut heads: Vec<(egui::Rect, bool, Color32)> = Vec::new(); // (日期头 rect，是否在左侧，头色)
+        let mut axis_top = 0.0;
+        let mut axis_bottom = 0.0;
+
+        for (di, (k, devs)) in days.iter().enumerate() {
+            let day_top = ui.cursor().top();
+            if di == 0 {
+                axis_top = day_top + 8.0; // H5 .tl::before top:8px
+            }
+            let right = di % 2 == 1; // H5 nth-child(odd) 在左：第 1 天(di=0)即左
+            let first_col = devs[0].color; // H5 .tl-head 用原色（暗色提亮 filter 只在月历缩略图）
+            let is_today = k == &today_key;
+            nodes.push((day_top, first_col, is_today));
+            let d: u32 = k[8..].parse().unwrap_or(0);
+            let m: u32 = k[5..7].parse().unwrap_or(0);
+            let wkd = calendar::weekday_from_key(k);
+
+            ui.horizontal(|ui| {
+                if right {
+                    ui.add_space(w / 2.0 + 24.0); // H5 even: margin-left:calc(50% + 24px)
+                }
+                ui.vertical(|ui| {
+                    ui.set_min_width(cw);
+                    ui.set_max_width(cw);
+                    let card_x = ui.cursor().left();
+                    let head_top = ui.cursor().top();
+                    // 首卡彩底日期头（H5 .tl-head = 7px padding + 20px 行高 = 34px 定厚，
+                    // 满卡宽；painter 画条带 + 单行不折行文本，白字垂直居中）
+                    const HEAD_H: f32 = 34.0;
+                    let p = ui.painter();
+                    let strip = egui::Rect::from_min_size(
+                        egui::pos2(card_x, head_top),
+                        egui::vec2(cw, HEAD_H),
+                    );
+                    paint_strip(p, strip, first_col);
+                    let yh = egui::FontFamily::Name("yahei".into());
+                    let date_g = p.layout_no_wrap(
+                        d.to_string(),
+                        FontId::new(20.0, yh.clone()),
+                        Color32::WHITE,
+                    );
+                    let sub_g = p.layout_no_wrap(
+                        format!("{m}月 周{}", WN[wkd]),
+                        FontId::new(12.0, yh.clone()),
+                        Color32::WHITE.gamma_multiply(0.92),
+                    );
+                    let sub_w = sub_g.size().x;
+                    let tx = card_x + 10.0;
+                    let ty = head_top + (HEAD_H - date_g.size().y) / 2.0;
+                    p.galley(egui::pos2(tx, ty), date_g.clone(), Color32::WHITE);
+                    let sx = tx + date_g.size().x + 8.0;
+                    let sy = head_top + (HEAD_H - sub_g.size().y) / 2.0;
+                    p.galley(egui::pos2(sx, sy), sub_g, Color32::WHITE);
+                    if is_today {
+                        let pill_g = p.layout_no_wrap(
+                            "今天".to_owned(),
+                            FontId::new(11.0, yh),
+                            Color32::WHITE,
+                        );
+                        let pr = egui::Rect::from_min_size(
+                            egui::pos2(sx + sub_w + 8.0, head_top + 7.0),
+                            egui::vec2(pill_g.size().x + 14.0, 20.0),
+                        );
+                        p.rect_filled(pr, 8.0, Color32::from_white_alpha(64));
+                        p.galley(
+                            egui::pos2(pr.left() + 7.0, pr.center().y - pill_g.size().y / 2.0),
+                            pill_g,
+                            Color32::WHITE,
+                        );
+                    }
+                    ui.add_space(HEAD_H);
+                    heads.push((strip, !right, first_col));
+                    // 各卡：首卡日期头已画；堆叠卡 = 同厚纯色带（各场自己的色，无日期无箭头）
+                    for (j, ev) in devs.iter().enumerate() {
+                        if j > 0 {
+                            ui.add_space(12.0); // .tl-multi 卡间 gap
+                            let by = ui.cursor().top();
+                            let band = ev.color; // H5 .tl-band 原色
+                            paint_strip(
+                                ui.painter(),
+                                egui::Rect::from_min_size(
+                                    egui::pos2(card_x, by),
+                                    egui::vec2(cw, HEAD_H),
+                                ),
+                                band,
+                            );
+                            ui.add_space(HEAD_H);
+                        }
+                        let mut open = false;
+                        let body = egui::Frame::new()
+                            .fill(c.surface)
+                            .inner_margin(egui::Margin { left: 0, right: 0, top: 2, bottom: 2 })
+                            .show(ui, |ui| {
+                                tev_row(ui, &c, ev, now, &mut open);
+                            })
+                            .response;
+                        // H5 .tl-body border-top:0：只描左右下三边
+                        let r = body.rect;
+                        let p = ui.painter();
+                        p.line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, c.card_line));
+                        p.line_segment([r.right_top(), r.right_bottom()], Stroke::new(1.0, c.card_line));
+                        p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, c.card_line));
+                        if open {
+                            app.detail = Some((*ev).clone());
+                            if ev.title.contains("主日敬拜") {
+                                app.start_worship();
+                            }
+                        }
+                    }
+                });
+            });
+            axis_bottom = ui.cursor().top();
+            ui.add_space(22.0); // H5 .tl-day margin-bottom:22px
+        }
+
+        // 箭头：贴日期头指向轴（.tl-head::after 9×12，卡缘距轴 24px 不触轴）
+        for (hr, on_left, col) in &heads {
+            let cy = hr.center().y;
+            let (bx, ax) = if *on_left {
+                (hr.right(), hr.right() + 9.0)
+            } else {
+                (hr.left(), hr.left() - 9.0)
+            };
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(bx, cy - 6.0),
+                    egui::pos2(ax, cy),
+                    egui::pos2(bx, cy + 6.0),
+                ],
+                *col,
+                Stroke::NONE,
+            ));
+        }
+        // 轴线：容器级一条连续线（.tl::before，top 8 / bottom 16），先画节点盖其上
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(axis_x - 1.0, axis_top),
+                egui::pos2(axis_x + 1.0, axis_bottom - 16.0),
+            ),
+            0.0,
+            c.outline,
+        );
+        // 节点：12px 跨轴居中，描边随首场色，今天实心同色
+        for (top, col, today) in &nodes {
+            ui.painter().circle(
+                egui::pos2(axis_x, top + 14.0),
+                6.0,
+                if *today { *col } else { c.surface },
+                Stroke::new(2.5, *col),
+            );
+        }
     });
+}
+
+/// 颜色向 target 混 t 比例（0=原色 1=target）
+fn mix_col(c: Color32, target: Color32, t: f32) -> Color32 {
+    let f = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color32::from_rgb(f(c.r(), target.r()), f(c.g(), target.g()), f(c.b(), target.b()))
+}
+
+/// 日期头/色带条带立体感：上亮下暗纵向渐变 + 底缘 2.5px 暗边（H5 平面，桌面版加深轮廓）
+fn paint_strip(p: &egui::Painter, r: egui::Rect, col: Color32) {
+    let top = mix_col(col, Color32::WHITE, 0.16);
+    let bot = mix_col(col, Color32::BLACK, 0.26);
+    let mut m = egui::Mesh::default();
+    m.colored_vertex(r.left_top(), top);
+    m.colored_vertex(r.right_top(), top);
+    m.colored_vertex(r.right_bottom(), bot);
+    m.colored_vertex(r.left_bottom(), bot);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(m));
+    let edge = mix_col(col, Color32::BLACK, 0.38);
+    p.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(r.left(), r.bottom() - 2.5),
+            egui::pos2(r.right(), r.bottom()),
+        ),
+        0.0,
+        edge,
+    );
+}
+
+/// 时间轴卡体内的活动行（H5 .tev：色点 + 标题 + 徽章 + 时间/地点，整行可点开详情）
+fn tev_row(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, open: &mut bool) {
+    let st = status_of(ev, now);
+    let dimmed = st == St::Done || ev.cancelled;
+    let alpha = if dimmed { 0.55 } else { 1.0 };
+    let ec = ev.color; // H5 .tpip 原色
+    let resp = egui::Frame::new()
+        .inner_margin(egui::Margin { left: 12, right: 12, top: 9, bottom: 9 })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.horizontal(|ui| {
+                    // H5 .tpip：9px 色点，行首区分同日多场
+                    let (pr, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), Sense::hover());
+                    ui.painter().circle_filled(pr.center(), 4.5, ec.gamma_multiply(alpha));
+                    let mut t = RichText::new(ev.title.clone()).size(14.0);
+                    t = if ev.cancelled { t.weak().strikethrough() } else { t.strong() };
+                    ui.label(t.color(if ev.cancelled {
+                        c.secondary
+                    } else {
+                        c.text.gamma_multiply(alpha)
+                    }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        badge(ui, c, ev, st, alpha);
+                    });
+                });
+                let mut meta = time_line(ev);
+                if !ev.location.is_empty() {
+                    meta.push_str(" · ");
+                    meta.push_str(&ev.location);
+                }
+                ui.label(
+                    RichText::new(meta)
+                        .size(12.5)
+                        .color(c.secondary.gamma_multiply(alpha)),
+                );
+            });
+        })
+        .response;
+    *open = resp.interact(Sense::click()).clicked();
 }
 
 // ── 讲道视图（基准截图 3）─────────────────────────────────
@@ -1644,96 +1848,6 @@ fn badge(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, st: St, alpha:
         galley_fg,
     );
 }
-
-/// 活动卡（H5 .card：surface 底 + card-line 1px 边 + 直角 + 8px 色条顶格；
-/// 行：标题15 / 副题 / 时间 / 地点，均 muted；已结束整卡 55% 透明，取消标题划线）
-fn event_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, open: &mut bool) {
-    let st = status_of(ev, now);
-    let dimmed = st == St::Done || ev.cancelled;
-    let alpha = if dimmed { 0.55 } else { 1.0 };
-    let col = |x: Color32| x.gamma_multiply(alpha);
-    let resp = egui::Frame::new()
-        .fill(col(c.surface))
-        .stroke(Stroke::new(1.0, col(c.card_line)))
-        .corner_radius(0.0)
-        .inner_margin(egui::Margin {
-            // 8px 色条 + 14px 间距（H5 padding:12px 14px 12px 22px）
-            left: 22,
-            right: 14,
-            top: 12,
-            bottom: 12,
-        })
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
-                // 标题行 + 徽标（H5 .ctrow + .ct{flex:1}：标题占满、徽章右贴卡片右缘）
-                ui.horizontal(|ui| {
-                    let mut t = RichText::new(ev.title.clone())
-                        .size(15.0)
-                        .color(col(c.text));
-                    t = if ev.cancelled {
-                        t.weak().strikethrough()
-                    } else {
-                        t.strong()
-                    };
-                    ui.label(t);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        badge(ui, c, ev, st, alpha);
-                    });
-                });
-                if !ev.subtitle.is_empty() {
-                    ui.label(
-                        RichText::new(ev.subtitle.clone())
-                            .size(12.5)
-                            .color(col(c.secondary)),
-                    );
-                }
-                ui.label(
-                    RichText::new(time_line(ev))
-                        .size(12.5)
-                        .color(col(c.secondary)),
-                );
-                if !ev.location.is_empty() {
-                    ui.label(
-                        RichText::new(ev.location.clone())
-                            .size(12.5)
-                            .color(col(c.secondary)),
-                    );
-                }
-            });
-        })
-        .response;
-    // 色条：贴卡左缘、全高（H5 .cbar absolute）
-    let r = resp.rect;
-    let bar_col = if c.dark {
-        // H5 暗色对活动色 filter:brightness(1.2) saturate(0.85) 的近似
-        lift(ev.color)
-    } else {
-        ev.color
-    };
-    ui.painter().rect_filled(
-        egui::Rect::from_min_size(r.left_top(), egui::vec2(8.0, r.height())),
-        0.0,
-        bar_col.gamma_multiply(alpha),
-    );
-    *open = resp.interact(Sense::click()).clicked();
-    // 系统分享：仅 macOS（Windows 无系统分享面板，tauri 版同款 not supported）
-    #[cfg(target_os = "macos")]
-    ui.horizontal(|ui| {
-        if ui.small_button("分享").clicked() {
-            let png = crate::share::share_png(ev);
-            if let Err(e) = crate::share_image(png) {
-                ui.label(
-                    RichText::new(format!("分享失败：{e}"))
-                        .size(11.0)
-                        .color(c.danger),
-                );
-            }
-        }
-    });
-}
-
 /// 月历视图当天卡（H5 calmode：76px 圆角缩略图替代色条，图盖色块，无图显色块+简写）
 fn cal_card(ui: &mut egui::Ui, c: &crate::theme::Colors, ev: &Event, now: i64, open: &mut bool) {
     let st = status_of(ev, now);
