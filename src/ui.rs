@@ -853,7 +853,7 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
                         FontId::new(12.0, yh.clone()),
                         Color32::WHITE.gamma_multiply(0.92),
                     );
-                    let sub_w = sub_g.size().x;
+                    
                     let tx = card_x + 10.0;
                     let ty = head_top + (HEAD_H - date_g.size().y) / 2.0;
                     p.galley(egui::pos2(tx, ty), date_g.clone(), Color32::WHITE);
