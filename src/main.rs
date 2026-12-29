@@ -42,6 +42,9 @@ pub struct App {
     tx: Sender<FetchMsg>,
     rx: Receiver<FetchMsg>,
     pub view: View,
+    /// 进度环唤醒动画起点（H5 wakeKey：同月只播一次，月切换重播）
+    pub mprog_anim: Option<std::time::Instant>,
+    pub mprog_played: Option<(i64, u32)>,
     pub theme_mode: ThemeMode,
     pub events: Option<std::sync::Arc<Vec<data::Event>>>,
     pub error: Option<String>,
@@ -96,6 +99,8 @@ impl App {
             rx,
             view: opts.view.unwrap_or(View::Cal),
             theme_mode: opts.theme.unwrap_or(ThemeMode::Auto),
+            mprog_anim: None,
+            mprog_played: None,
             events: None,
             error: None,
             sermons: None,

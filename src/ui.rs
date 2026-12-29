@@ -2643,7 +2643,7 @@ fn plate_shadow_image() -> egui::ColorImage {
     egui::ColorImage::new([S, S], pixels)
 }
 
-fn mprog(app: &App, ui: &mut egui::Ui) {
+fn mprog(app: &mut App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
     let pre = calendar::month_prefix(app.y, app.m);
     let now = app.now_ts();
@@ -2668,6 +2668,33 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     }
     // H5 口径 Math.round(done*100/tot)：整数除法会把 20/22 截成 90%（应为 91%）
     let pct = (done as f32 * 100.0 / tot as f32).round();
+    // H5 数据唤醒动画：数字 0→目标、弧 0→目标（Ease Out Cubic 1200ms）。
+    // 同月只播一次（60s 重渲染/重进视图不重播），月切换重播
+    let ym = (app.y, app.m);
+    if app.mprog_played != Some(ym) {
+        app.mprog_played = Some(ym);
+        app.mprog_anim = Some(std::time::Instant::now());
+    }
+    let (d_done, d_live, d_pct) = if let Some(t0) = app.mprog_anim {
+        let t = (t0.elapsed().as_secs_f32() / 1.2).min(1.0);
+        let e = 1.0 - (1.0 - t).powi(3);
+        if t < 1.0 {
+            ui.ctx().request_repaint();
+            (
+                (done as f32 * e).round() as u32,
+                (live as f32 * e).round() as u32,
+                pct * e,
+            )
+        } else {
+            app.mprog_anim = None;
+            (done as u32, live as u32, pct)
+        }
+    } else {
+        (done as u32, live as u32, pct)
+    };
+    let done = d_done;
+    let live = d_live;
+    let pct = d_pct;
     // ── 圆环进度（对齐 H5 v278：拟物盘面 + 珊瑚渐变粗弧 + 中心百分比细字；
     //    12 点偏左 8° 起逆时针，弧厚≈盘径 22%，与参考图同几何）
     ui.add_space(16.0);
