@@ -1284,24 +1284,22 @@ fn about_view(app: &mut App, ui: &mut egui::Ui) {
             .corner_radius(0.0)
             .inner_margin(egui::Margin::symmetric(18, 22))
             .show(ui, |ui| {
-                // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）；内嵌资源落地缓存目录
-                let logo_uri = crate::data::asset_uri(
-                    "logo-midgold.png",
-                    include_bytes!("../icons/logo-midgold.png"),
-                );
+                // logo（H5 .ab-logo：宽 min(250px,80%) 居中，下距 16）。内嵌资源走
+                // from_bytes（file:// 没有任何 loader 接 → ⚠️ 占位符）
                 let avail = ui.available_width();
                 let lw = (avail * 0.8).min(250.0);
                 let lh = lw * 480.0 / 1947.0;
                 let (lrect, _) = ui.allocate_exact_size(egui::vec2(avail, lh), Sense::hover());
-                if let Some(uri) = &logo_uri {
-                    let img = egui::Image::from_uri(uri)
-                        .maintain_aspect_ratio(true)
-                        .fit_to_exact_size(egui::vec2(lw, lh));
-                    ui.put(
-                        egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)),
-                        img,
-                    );
-                }
+                let logo_img = egui::Image::from_bytes(
+                    "bytes://logo-midgold.png",
+                    include_bytes!("../icons/logo-midgold.png").as_slice(),
+                )
+                .maintain_aspect_ratio(true)
+                .fit_to_exact_size(egui::vec2(lw, lh));
+                ui.put(
+                    egui::Rect::from_center_size(lrect.center(), egui::vec2(lw, lh)),
+                    logo_img,
+                );
                 ui.add_space(16.0);
                 // H5 .ab-rule：6px 高、上下各一条 card-line 细线（双线分隔）
                 let (rrect, _) = ui.allocate_exact_size(egui::vec2(avail, 6.0), Sense::hover());
@@ -2408,13 +2406,21 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
             // ── 组织者（H5 .sh-org：accent-soft 卡 + 名称行 + 44px 圆角 logo + 描述）──
             if !ev.organizer.is_empty() {
                 y2 += 14.0;
-                // ORG_SEED 同款：组织者名 → logo（去空格匹配）；内嵌资源落地缓存目录
-                let logo_uri = if ev.organizer.replace(' ', "") == "丰盛华人浸信会" {
-                    crate::data::asset_uri("logo.png", include_bytes!("../icons/logo.png"))
+                // ORG_SEED 同款：组织者名 → logo（去空格匹配）；内嵌资源走 from_bytes
+                let logo_img = if ev.organizer.replace(' ', "") == "丰盛华人浸信会" {
+                    Some(
+                        egui::Image::from_bytes(
+                            "bytes://logo.png",
+                            include_bytes!("../icons/logo.png").as_slice(),
+                        )
+                        .maintain_aspect_ratio(true)
+                        .fit_to_exact_size(egui::vec2(44.0, 44.0)),
+                    )
                 } else {
                     None
                 };
-                let has_row = logo_uri.is_some() || !ev.organizer_desc.is_empty();
+                let has_logo = logo_img.is_some();
+                let has_row = has_logo || !ev.organizer_desc.is_empty();
                 let desc_lines = if ev.organizer_desc.is_empty() {
                     0
                 } else {
@@ -2449,18 +2455,15 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
                 );
                 if has_row {
                     let row_y = or.top() + 38.0;
-                    if let Some(uri) = &logo_uri {
+                    if let Some(img) = logo_img {
                         let logo_ir = egui::Rect::from_min_size(
                             egui::pos2(or.left() + 12.0, row_y),
                             egui::vec2(44.0, 44.0),
                         );
-                        let img = egui::Image::from_uri(uri)
-                            .maintain_aspect_ratio(true)
-                            .fit_to_exact_size(egui::vec2(44.0, 44.0));
                         ui.put(logo_ir, img);
                     }
                     if !ev.organizer_desc.is_empty() {
-                        let dx = or.left() + 12.0 + if logo_uri.is_some() { 56.0 } else { 0.0 };
+                        let dx = or.left() + 12.0 + if has_logo { 56.0 } else { 0.0 };
                         // 简易折行：按估行数逐行绘制
                         let mut rest = ev.organizer_desc.as_str();
                         let mut ly = row_y;
@@ -2611,6 +2614,35 @@ fn detail_modal(app: &mut App, ctx: &egui::Context) {
 
 // ── 月份进度条（基准截图 1 底部）───────────────────────────
 
+/// 盘面投影纹理（H5 亮色 box-shadow 的逐像素高斯近似）：
+/// 280×280，盘半径 75；双层 box-shadow（dy18 blur36 a.10 + dy4 blur10 a.06）
+/// 色值 rgba(34,51,74)。smoothstep 衰减，越出盘缘越透明
+fn plate_shadow_image() -> egui::ColorImage {
+    const S: usize = 280;
+    const R: f32 = 75.0;
+    let c = S as f32 / 2.0;
+    let fade = |d: f32, blur: f32| {
+        let t = ((d - R) / blur).clamp(0.0, 1.0);
+        1.0 - t * t * (3.0 - 2.0 * t)
+    };
+    let mut pixels = Vec::with_capacity(S * S);
+    for y in 0..S {
+        for x in 0..S {
+            let (fx, fy) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
+            let d1 = ((fx).powi(2) + (fy - 18.0).powi(2)).sqrt();
+            let d2 = ((fx).powi(2) + (fy - 4.0).powi(2)).sqrt();
+            let a = (0.10 * fade(d1, 36.0) + 0.06 * fade(d2, 10.0)).min(1.0);
+            pixels.push(Color32::from_rgba_unmultiplied(
+                34,
+                51,
+                74,
+                (a * 255.0).round() as u8,
+            ));
+        }
+    }
+    egui::ColorImage::new([S, S], pixels)
+}
+
 fn mprog(app: &App, ui: &mut egui::Ui) {
     let c = app.colors.clone();
     let pre = calendar::month_prefix(app.y, app.m);
@@ -2669,39 +2701,63 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     } else {
         let rgb = |r: u8, g: u8, b: u8| Color32::from_rgb(r, g, b);
         // H5 亮色 .ring box-shadow（暗色为 none）：0 18px 36px rgba(34,51,74,.10)
-        // + 0 4px 10px rgba(34,51,74,.06)。同半径下移圆近似：阴影只出下缘月牙，
-        // 不产生包一圈的光环（放大半径会在盘上方露灰边=失真）
-        p.circle_filled(
-            egui::pos2(ctr.x, ctr.y + 5.0),
-            ring_r + 1.0,
-            Color32::from_rgba_unmultiplied(34, 51, 74, 10),
+        // + 0 4px 10px rgba(34,51,74,.06)。真·高斯衰减纹理（逐像素 alpha 预生成，
+        // 缓存在 ctx data）：硬边圆叠层无法还原 blur，只会看着像脱节的灰环
+        let tex_key = egui::Id::new("mprog-plate-shadow");
+        let cached = ui
+            .ctx()
+            .data_mut(|d| d.get_temp::<egui::TextureHandle>(tex_key));
+        let tex = cached.unwrap_or_else(|| {
+            let tex = ui.ctx().load_texture(
+                "mprog-plate-shadow",
+                plate_shadow_image(),
+                egui::TextureOptions::LINEAR,
+            );
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(tex_key, tex.clone()));
+            tex
+        });
+        let sh_size = ring_r * 2.0 + 130.0; // 纹理设计尺度 280（ring_r=75 时恰为 1:1）
+        let sh_rect = egui::Rect::from_center_size(ctr, egui::vec2(sh_size, sh_size));
+        p.image(
+            tex.id(),
+            sh_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
         );
-        p.circle_filled(
-            egui::pos2(ctr.x, ctr.y + 14.0),
-            ring_r + 4.0,
-            Color32::from_rgba_unmultiplied(34, 51, 74, 22),
-        );
-        p.circle_filled(ctr, ring_r, rgb(0xFF, 0xFF, 0xFF)); // 97–100% 白缘
-        // 92–97%：#e4e7ea→#fff
-        p.circle_stroke(
-            ctr,
-            ring_r * 0.945,
-            Stroke::new(ring_r * 0.05, rgb(0xF1, 0xF2, 0xF4)),
-        );
-        // 82–92%：#ccd0d5→#e4e7ea
-        p.circle_stroke(
-            ctr,
-            ring_r * 0.87,
-            Stroke::new(ring_r * 0.10, rgb(0xD8, 0xDB, 0xE0)),
-        );
-        // 55–82%：#e8eaee→#ccd0d5（很浅的过渡带，不是平灰）
-        p.circle_stroke(
-            ctr,
-            ring_r * 0.685,
-            Stroke::new(ring_r * 0.27, rgb(0xDA, 0xDC, 0xE1)),
-        );
-        // 49–55%：#fff→#e8eaee
-        p.circle_filled(ctr, ring_r * 0.55, rgb(0xF3, 0xF4, 0xF6));
+        // 盘面 = H5 radial-gradient 真插值（annulus 顶点色，旧版平灰环带太深）
+        p.circle_filled(ctr, ring_r, Color32::WHITE);
+        let stops = [
+            (ring_r * 0.49, rgb(0xFF, 0xFF, 0xFF)),
+            (ring_r * 0.55, rgb(0xE8, 0xEA, 0xEE)),
+            (ring_r * 0.82, rgb(0xCC, 0xD0, 0xD5)),
+            (ring_r * 0.92, rgb(0xE4, 0xE7, 0xEA)),
+            (ring_r * 0.97, rgb(0xFF, 0xFF, 0xFF)),
+        ];
+        let seg = 64usize;
+        for w in stops.windows(2) {
+            let (r_in, c_in) = w[0];
+            let (r_out, c_out) = w[1];
+            let mut mesh = egui::Mesh::default();
+            for i in 0..=seg {
+                let a = i as f32 / seg as f32 * std::f32::consts::TAU;
+                let (dx, dy) = (a.cos(), a.sin());
+                mesh.colored_vertex(
+                    egui::pos2(ctr.x + r_in * dx, ctr.y + r_in * dy),
+                    c_in,
+                );
+                mesh.colored_vertex(
+                    egui::pos2(ctr.x + r_out * dx, ctr.y + r_out * dy),
+                    c_out,
+                );
+                if i > 0 {
+                    let b = (i * 2) as u32;
+                    mesh.add_triangle(b - 2, b - 1, b);
+                    mesh.add_triangle(b - 1, b + 1, b);
+                }
+            }
+            p.add(egui::Shape::mesh(mesh));
+        }
         p.circle_filled(ctr, ring_r * 0.49, Color32::WHITE); // ≤49% 内盘
     }
     if c.dark {
@@ -2733,10 +2789,18 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
             Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), 255)
         };
         let shadow_col = |al: f32| {
-            let m = |v: u8| (v as f32 * al) as u8;
-            Color32::from_rgba_premultiplied(m(0xA8), m(0x44), m(0x3A), m(0xFF))
+            // 真·半透明（原写法 alpha=255 把透明度乘进 RGB → 实心暗红条带）
+            Color32::from_rgba_unmultiplied(
+                0xA8,
+                0x44,
+                0x3A,
+                (al * 255.0).round() as u8,
+            )
         };
-        let ribbon = |p: &egui::Painter, dy: f32, col_at: &dyn Fn(f32) -> Color32, caps: bool| {
+        // 阴影带宽 = 主带宽 + blur 扩散（模拟 feDropShadow 的 4px 高斯外溢）
+        let half_w_s = half_w + 3.0;
+        let ribbon = |p: &egui::Painter, dy: f32, hw: f32,
+                      col_at: &dyn Fn(f32) -> Color32, caps: bool| {
             let mut mesh = egui::Mesh::default();
             let n = 72usize;
             for i in 0..=n {
@@ -2745,17 +2809,11 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
                 let (dx, dyv) = (a.cos(), a.sin());
                 let col = col_at(t);
                 mesh.colored_vertex(
-                    egui::pos2(
-                        ctr.x + (r_mid + half_w) * dx,
-                        ctr.y + dy + (r_mid + half_w) * dyv,
-                    ),
+                    egui::pos2(ctr.x + (r_mid + hw) * dx, ctr.y + dy + (r_mid + hw) * dyv),
                     col,
                 );
                 mesh.colored_vertex(
-                    egui::pos2(
-                        ctr.x + (r_mid - half_w) * dx,
-                        ctr.y + dy + (r_mid - half_w) * dyv,
-                    ),
+                    egui::pos2(ctr.x + (r_mid - hw) * dx, ctr.y + dy + (r_mid - hw) * dyv),
                     col,
                 );
                 if i > 0 {
@@ -2772,25 +2830,32 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
             let (a1, c0, c1) = (a0 - sweep, col_at(0.0), col_at(1.0));
             p.circle_filled(
                 egui::pos2(ctr.x + r_mid * a0.cos(), ctr.y + dy + r_mid * a0.sin()),
-                half_w,
+                hw,
                 c0,
             );
             p.circle_filled(
                 egui::pos2(ctr.x + r_mid * a1.cos(), ctr.y + dy + r_mid * a1.sin()),
-                half_w,
+                hw,
                 c1,
             );
         };
-        // 阴影（H5 feDropShadow dy=7 blur=4 #a8443a 22% 的多层高斯近似）：
-        // 5 层按 μ=7 σ=4 高斯归一，柔和垂影不带硬边；端帽不参与阴影
-        let gauss = |dy: f32| (-(dy - 7.0).powi(2) / (2.0 * 4.0_f32.powi(2))).exp();
-        let w_sum: f32 = [3.0, 5.0, 7.0, 9.0, 11.0].iter().map(|&d| gauss(d)).sum();
-        for dy in [3.0, 5.0, 7.0, 9.0, 11.0] {
-            let al = 0.22 * gauss(dy) / w_sum;
-            let s = shadow_col(al);
-            ribbon(&p, dy, &|_| s, false);
+        // 弧影（H5 feDropShadow dy=7 blur=4 #a8443a 22%）：亮色收敛成 2 层
+        // 低透明微偏移（缺口里不再糊出灰斑），暗色保留 5 层高斯（暗底融合好）
+        if c.dark {
+            let gauss = |dy: f32| (-(dy - 7.0).powi(2) / (2.0 * 4.0_f32.powi(2))).exp();
+            let w_sum: f32 = [3.0, 5.0, 7.0, 9.0, 11.0].iter().map(|&d| gauss(d)).sum();
+            for dy in [3.0, 5.0, 7.0, 9.0, 11.0] {
+                let al = 0.22 * gauss(dy) / w_sum;
+                let s = shadow_col(al);
+                ribbon(&p, dy, half_w_s, &|_| s, false);
+            }
+        } else {
+            // 亮色：单层贴弧微影（H5 blur4 在亮底上只有贴边一点点，
+            // 外扩大了会在缺口里糊出灰斑）
+            let s = shadow_col(0.05);
+            ribbon(&p, 4.0, half_w + 1.0, &|_| s, false);
         }
-        ribbon(&p, 0.0, &|t| mix(c_light, c_deep, t), true);
+        ribbon(&p, 0.0, half_w, &|t| mix(c_light, c_deep, t), true);
     }
 
     // 中心百分比（H5 v278：21px 细体灰）
