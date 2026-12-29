@@ -326,6 +326,10 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
         let cx_all = status == "cancelled" || status == "canceled";
+        // hidden（v9 端点新状态）= 该场被其他活动取代：不渲染、不进统计（H5 口径
+        // 2026-12-27，与官网进度条同口径）。两级：活动级 hidden 整系列丢弃；
+        // 场次级 ri_status[i].status == "hidden" 丢弃该场。cancelled 保留显示。
+        let hid_all = status == "hidden";
 
         let color = e
             .get("color")
@@ -351,6 +355,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             .and_then(serde_json::Value::as_str)
             == Some("yes");
 
+        if hid_all {
+            continue;
+        }
         for (i, &(s, t)) in occurrences.iter().enumerate() {
             // 单场自定义（服务端 _repeat_data 透出）：标题/颜色/海报按场次覆盖
             let rc = e.get("ri_custom").and_then(|m| m.get(&i.to_string()));
@@ -368,6 +375,18 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                         .and_then(serde_json::Value::as_str)
                 })
                 == Some("cancelled");
+            let ri_hidden = e
+                .get("ri_status")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|m| {
+                    m.get(&i.to_string())
+                        .and_then(|v| v.get("status"))
+                        .and_then(serde_json::Value::as_str)
+                })
+                == Some("hidden");
+            if ri_hidden {
+                continue; // hidden 场：不渲染、不进统计（H5 口径）
+            }
             // 取消场保留渲染（H5 口径）：徽章+划线+降透明由 UI 层按 cancelled 标记处理，
             // 统计上计入「已结束」（mprog/monthCounts 同口径）
             out.push(Event {
@@ -650,6 +669,35 @@ mod tests {
         let ok30 = evs.iter().find(|e| e.id == "30_0").expect("normal kept");
         assert!(cx10.cancelled && cx20.cancelled, "cancelled flag set");
         assert!(!ok30.cancelled, "normal event unflagged");
+    }
+
+    #[test]
+    fn hidden_occurrences_dropped_not_stats() {
+        // H5 口径（2026-12-27）：hidden = 该场被其他活动取代，不渲染、不进统计；
+        // 两级：event_status=hidden 整系列丢弃，ri_status[i].status=hidden 丢该场
+        let text = r#"{"events":{
+            "10":{"start":1798158600,"end":1798158600,"name":"整系列隐藏","event_status":"hidden",
+                  "repeats":[[1798158600,1798191600]]},
+            "20":{"start":1798158600,"end":1798158600,"name":"单场隐藏",
+                  "repeats":[[1798158600,1798191600],[1798763400,1798796400]],
+                  "ri_status":{"0":{"status":"hidden"}}},
+            "30":{"start":1798158600,"end":1798158600,"name":"正常活动",
+                  "repeats":[[1798158600,1798191600]]}
+        }}"#;
+        let evs = parse(text).expect("parse");
+        assert!(
+            !evs.iter().any(|e| e.id == "10_0"),
+            "series-hidden dropped"
+        );
+        assert!(
+            !evs.iter().any(|e| e.id == "20_0"),
+            "ri-hidden occurrence dropped"
+        );
+        assert!(
+            evs.iter().any(|e| e.id == "20_1"),
+            "non-hidden occurrence of same series kept"
+        );
+        assert!(evs.iter().any(|e| e.id == "30_0"), "normal kept");
     }
 
     #[test]

@@ -771,7 +771,9 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         let w = ui.available_width();
-        let cw = w / 2.0 - 24.0; // H5 .tl-day width:calc(50% - 24px)
+        // H5 v313：窗口 420 < 767 → 窄屏档轴距 10px（卡贴轴多留内容宽度）
+        const AXIS_GAP: f32 = 10.0;
+        let cw = w / 2.0 - AXIS_GAP; // H5 .tl-day width:calc(50% - 24px)（窄屏 10px）
         let axis_x = ui.cursor().left() + w / 2.0;
         // 间距全部显式控制（H5：日期头/色带与卡体连体无缝，卡间 12px，天间 22px）
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -785,22 +787,51 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
             if di == 0 {
                 axis_top = day_top + 8.0; // H5 .tl::before top:8px
             }
-            let right = di % 2 == 1; // H5 nth-child(odd) 在左：第 1 天(di=0)即左
+            let d: u32 = k[8..].parse().unwrap_or(0);
+            // H5 v312/313：分侧按日期奇偶（奇左偶右），不再按出现顺序交替
+            let right = d % 2 == 0;
             let first_col = devs[0].color; // H5 .tl-head 用原色（暗色提亮 filter 只在月历缩略图）
             let is_today = k == &today_key;
-            nodes.push((day_top, first_col, is_today));
-            let d: u32 = k[8..].parse().unwrap_or(0);
+            // 节点圆心：常规 = 天顶+14（top8+半径6）；今天 = 下移对齐日期头
+            // （H5 .tl-day.is-today .tl-node top:30px + 半径10）
+            let node_cy = day_top + if is_today { 40.0 } else { 14.0 };
+            nodes.push((node_cy, first_col, is_today));
             let m: u32 = k[5..7].parse().unwrap_or(0);
             let wkd = calendar::weekday_from_key(k);
 
             ui.horizontal(|ui| {
                 if right {
-                    ui.add_space(w / 2.0 + 24.0); // H5 even: margin-left:calc(50% + 24px)
+                    ui.add_space(w / 2.0 + AXIS_GAP); // H5 even: margin-left:calc(50% + 10px)
                 }
                 ui.vertical(|ui| {
                     ui.set_min_width(cw);
                     ui.set_max_width(cw);
                     let card_x = ui.cursor().left();
+                    // 「今天」pill 在卡外顶部（H5 .tl-today：accent 底白字圆角，
+                    // 高 20 + 6 间距；彩底日期头里白字蒙层看不清，v278 迁出）
+                    if is_today {
+                        let p0 = ui.painter();
+                        let pill_g = p0.layout_no_wrap(
+                            "今天".to_owned(),
+                            FontId::new(11.0, egui::FontFamily::Name("yahei".into())),
+                            Color32::WHITE,
+                        );
+                        let pill_top = ui.cursor().top();
+                        let pr = egui::Rect::from_min_size(
+                            egui::pos2(card_x, pill_top),
+                            egui::vec2(pill_g.size().x + 14.0, 20.0),
+                        );
+                        p0.rect_filled(pr, 8.0, c.accent);
+                        p0.galley(
+                            egui::pos2(
+                                pr.left() + 7.0,
+                                pr.center().y - pill_g.size().y / 2.0,
+                            ),
+                            pill_g,
+                            Color32::WHITE,
+                        );
+                        ui.add_space(26.0); // 20 + 6
+                    }
                     let head_top = ui.cursor().top();
                     // 首卡彩底日期头（H5 .tl-head = 7px padding + 20px 行高 = 34px 定厚，
                     // 满卡宽；painter 画条带 + 单行不折行文本，白字垂直居中）
@@ -829,23 +860,6 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
                     let sx = tx + date_g.size().x + 8.0;
                     let sy = head_top + (HEAD_H - sub_g.size().y) / 2.0;
                     p.galley(egui::pos2(sx, sy), sub_g, Color32::WHITE);
-                    if is_today {
-                        let pill_g = p.layout_no_wrap(
-                            "今天".to_owned(),
-                            FontId::new(11.0, yh),
-                            Color32::WHITE,
-                        );
-                        let pr = egui::Rect::from_min_size(
-                            egui::pos2(sx + sub_w + 8.0, head_top + 7.0),
-                            egui::vec2(pill_g.size().x + 14.0, 20.0),
-                        );
-                        p.rect_filled(pr, 8.0, Color32::from_white_alpha(64));
-                        p.galley(
-                            egui::pos2(pr.left() + 7.0, pr.center().y - pill_g.size().y / 2.0),
-                            pill_g,
-                            Color32::WHITE,
-                        );
-                    }
                     ui.add_space(HEAD_H);
                     heads.push((strip, !right, first_col));
                     // 各卡：首卡日期头已画；堆叠卡 = 同厚纯色带（各场自己的色，无日期无箭头）
@@ -918,13 +932,14 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
             0.0,
             c.outline,
         );
-        // 节点：12px 跨轴居中，描边随首场色，今天实心同色
-        for (top, col, today) in &nodes {
+        // 节点：12px 跨轴居中（圆心=天顶+14），描边随首场色；今天 20px 下移对齐日期头
+        for (cy, col, today) in &nodes {
+            let (r, sw) = if *today { (10.0, 3.0) } else { (6.0, 2.5) };
             ui.painter().circle(
-                egui::pos2(axis_x, top + 14.0),
-                6.0,
+                egui::pos2(axis_x, *cy),
+                r,
                 if *today { *col } else { c.surface },
-                Stroke::new(2.5, *col),
+                Stroke::new(sw, *col),
             );
         }
     });
@@ -2619,7 +2634,8 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     if tot == 0 {
         return;
     }
-    let pct = (done * 100 / tot) as f32;
+    // H5 口径 Math.round(done*100/tot)：整数除法会把 20/22 截成 90%（应为 91%）
+    let pct = (done as f32 * 100.0 / tot as f32).round();
     // ── 圆环进度（对齐 H5 v278：拟物盘面 + 珊瑚渐变粗弧 + 中心百分比细字；
     //    12 点偏左 8° 起逆时针，弧厚≈盘径 22%，与参考图同几何）
     ui.add_space(16.0);
@@ -2634,29 +2650,60 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     let ctr = rrect.center();
     let p = ui.painter().clone();
 
-    // 盘面：同心圆近似 radial-gradient（H5: #fff 49%→#e8eaee 55%→#ccd0d5 82%→#e4e7ea 92%→#fff 97%）
-    let (rim, band_mid, band_hi, band_lo, disc_center) = if c.dark {
-        (
-            c.surface,
-            Color32::from_rgb(0x36, 0x2C, 0x24), // 55% / 92%
-            Color32::from_rgb(0x46, 0x39, 0x31), // 82%
-            c.surface,                           // 49% 内圆
-            c.surface,
-        )
+    // 盘面：H5 .ring 盘面 radial-gradient（亮色：#fff 49%→#e8eaee 55%→#ccd0d5 82%
+    // →#e4e7ea 92%→#fff 97%）——按渐变分环带近似；旧版把 82% 灰平涂成宽环带，
+    // 缺口处露出又宽又深的灰沟（亮色失真根因）
+    if c.dark {
+        p.circle_filled(ctr, ring_r, c.surface);
+        p.circle_filled(ctr, ring_r * 0.92, Color32::from_rgb(0x36, 0x2C, 0x24)); // 55% / 92%
+        p.circle_filled(ctr, ring_r * 0.82, Color32::from_rgb(0x46, 0x39, 0x31)); // 82%
+        p.circle_filled(ctr, ring_r * 0.55, c.surface);                           // 49% 内圆
+        p.circle_filled(ctr, ring_r * 0.49, c.surface);
+        // 暗色规则05：阴影失效改细边框承担分区
+        p.add(egui::Shape::Circle(egui::epaint::CircleShape {
+            center: ctr,
+            radius: ring_r - 0.5,
+            fill: Color32::TRANSPARENT,
+            stroke: Stroke::new(1.0, c.card_line),
+        }));
     } else {
-        (
-            Color32::WHITE,
-            Color32::from_rgb(0xE8, 0xEA, 0xEE), // 55%
-            Color32::from_rgb(0xCC, 0xD0, 0xD5), // 82%
-            Color32::WHITE,                      // 49% 内圆
-            Color32::WHITE,
-        )
-    };
-    p.circle_filled(ctr, ring_r, rim);
-    p.circle_filled(ctr, ring_r * 0.92, band_mid);
-    p.circle_filled(ctr, ring_r * 0.82, band_hi);
-    p.circle_filled(ctr, ring_r * 0.55, band_lo);
-    p.circle_filled(ctr, ring_r * 0.49, disc_center);
+        let rgb = |r: u8, g: u8, b: u8| Color32::from_rgb(r, g, b);
+        // H5 亮色 .ring box-shadow（暗色为 none）：0 18px 36px rgba(34,51,74,.10)
+        // + 0 4px 10px rgba(34,51,74,.06)。同半径下移圆近似：阴影只出下缘月牙，
+        // 不产生包一圈的光环（放大半径会在盘上方露灰边=失真）
+        p.circle_filled(
+            egui::pos2(ctr.x, ctr.y + 5.0),
+            ring_r + 1.0,
+            Color32::from_rgba_unmultiplied(34, 51, 74, 10),
+        );
+        p.circle_filled(
+            egui::pos2(ctr.x, ctr.y + 14.0),
+            ring_r + 4.0,
+            Color32::from_rgba_unmultiplied(34, 51, 74, 22),
+        );
+        p.circle_filled(ctr, ring_r, rgb(0xFF, 0xFF, 0xFF)); // 97–100% 白缘
+        // 92–97%：#e4e7ea→#fff
+        p.circle_stroke(
+            ctr,
+            ring_r * 0.945,
+            Stroke::new(ring_r * 0.05, rgb(0xF1, 0xF2, 0xF4)),
+        );
+        // 82–92%：#ccd0d5→#e4e7ea
+        p.circle_stroke(
+            ctr,
+            ring_r * 0.87,
+            Stroke::new(ring_r * 0.10, rgb(0xD8, 0xDB, 0xE0)),
+        );
+        // 55–82%：#e8eaee→#ccd0d5（很浅的过渡带，不是平灰）
+        p.circle_stroke(
+            ctr,
+            ring_r * 0.685,
+            Stroke::new(ring_r * 0.27, rgb(0xDA, 0xDC, 0xE1)),
+        );
+        // 49–55%：#fff→#e8eaee
+        p.circle_filled(ctr, ring_r * 0.55, rgb(0xF3, 0xF4, 0xF6));
+        p.circle_filled(ctr, ring_r * 0.49, Color32::WHITE); // ≤49% 内盘
+    }
     if c.dark {
         // 暗色规则05：阴影失效改细边框承担分区
         p.add(egui::Shape::Circle(egui::epaint::CircleShape {
@@ -2671,7 +2718,12 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
     if pct > 0.0 {
         let (r_mid, half_w) = (53.75_f32, 16.25_f32); // 弧带中线/半厚（H5 r43±13 ×1.25）
         let a0 = -98.0_f32.to_radians();
-        let sweep = pct as f32 / 100.0 * std::f32::consts::TAU;
+        // 圆头端帽视觉外伸补偿（H5 同款 dash = pct*C - 26）：两端各延伸
+        // half_w 弧长（角度 = half_w/r_mid ≈ 每端 4.8% 圆周），不减的话
+        // ≥91% 视觉就闭环了（95% 时缺口 18° 被两端帽填满）
+        let sweep = (pct as f32 / 100.0 * std::f32::consts::TAU
+            - 2.0 * half_w / r_mid)
+            .max(0.0);
         let (c_light, c_deep) = (
             Color32::from_rgb(0xF8, 0x8E, 0x6C),
             Color32::from_rgb(0xF1, 0x56, 0x52),
@@ -2684,7 +2736,7 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
             let m = |v: u8| (v as f32 * al) as u8;
             Color32::from_rgba_premultiplied(m(0xA8), m(0x44), m(0x3A), m(0xFF))
         };
-        let ribbon = |p: &egui::Painter, dy: f32, col_at: &dyn Fn(f32) -> Color32| {
+        let ribbon = |p: &egui::Painter, dy: f32, col_at: &dyn Fn(f32) -> Color32, caps: bool| {
             let mut mesh = egui::Mesh::default();
             let n = 72usize;
             for i in 0..=n {
@@ -2713,7 +2765,10 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
                 }
             }
             p.add(egui::Shape::mesh(mesh));
-            // 圆角端帽：弧两端各补一个半径=半厚的圆
+            if !caps {
+                return;
+            }
+            // 圆角端帽：主弧两端各补一个半径=半厚的圆（阴影层不补，避免帽点叠脏边）
             let (a1, c0, c1) = (a0 - sweep, col_at(0.0), col_at(1.0));
             p.circle_filled(
                 egui::pos2(ctr.x + r_mid * a0.cos(), ctr.y + dy + r_mid * a0.sin()),
@@ -2726,11 +2781,16 @@ fn mprog(app: &App, ui: &mut egui::Ui) {
                 c1,
             );
         };
-        for (dy, al) in [(4.0, 0.07), (7.0, 0.075), (10.0, 0.075)] {
+        // 阴影（H5 feDropShadow dy=7 blur=4 #a8443a 22% 的多层高斯近似）：
+        // 5 层按 μ=7 σ=4 高斯归一，柔和垂影不带硬边；端帽不参与阴影
+        let gauss = |dy: f32| (-(dy - 7.0).powi(2) / (2.0 * 4.0_f32.powi(2))).exp();
+        let w_sum: f32 = [3.0, 5.0, 7.0, 9.0, 11.0].iter().map(|&d| gauss(d)).sum();
+        for dy in [3.0, 5.0, 7.0, 9.0, 11.0] {
+            let al = 0.22 * gauss(dy) / w_sum;
             let s = shadow_col(al);
-            ribbon(&p, dy, &|_| s);
+            ribbon(&p, dy, &|_| s, false);
         }
-        ribbon(&p, 0.0, &|t| mix(c_light, c_deep, t));
+        ribbon(&p, 0.0, &|t| mix(c_light, c_deep, t), true);
     }
 
     // 中心百分比（H5 v278：21px 细体灰）
