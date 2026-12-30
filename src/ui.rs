@@ -908,10 +908,11 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
         // 箭头：贴日期头指向轴（.tl-head::after 9×12，卡缘距轴 24px 不触轴）
         for (hr, on_left, col) in &heads {
             let cy = hr.center().y;
+            // 箭头 6px：尖端离轴留 3-4px，不怼到节点上
             let (bx, ax) = if *on_left {
-                (hr.right(), hr.right() + 9.0)
+                (hr.right(), hr.right() + 6.0)
             } else {
-                (hr.left(), hr.left() - 9.0)
+                (hr.left(), hr.left() - 6.0)
             };
             ui.painter().add(egui::Shape::convex_polygon(
                 vec![
