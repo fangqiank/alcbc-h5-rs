@@ -772,7 +772,7 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
         }
         let w = ui.available_width();
         // H5 v313：窗口 420 < 767 → 窄屏档轴距 10px（卡贴轴多留内容宽度）
-        const AXIS_GAP: f32 = 10.0;
+        const AXIS_GAP: f32 = 14.0;
         let cw = w / 2.0 - AXIS_GAP; // H5 .tl-day width:calc(50% - 24px)（窄屏 10px）
         let axis_x = ui.cursor().left() + w / 2.0;
         // 间距全部显式控制（H5：日期头/色带与卡体连体无缝，卡间 12px，天间 22px）
