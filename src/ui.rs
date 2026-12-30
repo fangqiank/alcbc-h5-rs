@@ -908,11 +908,11 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
         // 箭头：贴日期头指向轴（.tl-head::after 9×12，卡缘距轴 24px 不触轴）
         for (hr, on_left, col) in &heads {
             let cy = hr.center().y;
-            // 箭头 6px：尖端离轴留 3-4px，不怼到节点上
+            // 箭头 4px：尖端离轴留 6px，不怼到节点上
             let (bx, ax) = if *on_left {
-                (hr.right(), hr.right() + 6.0)
+                (hr.right(), hr.right() + 4.0)
             } else {
-                (hr.left(), hr.left() - 6.0)
+                (hr.left(), hr.left() - 4.0)
             };
             ui.painter().add(egui::Shape::convex_polygon(
                 vec![
@@ -2731,6 +2731,8 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
         // H5 亮色 .ring box-shadow（暗色为 none）：0 18px 36px rgba(34,51,74,.10)
         // + 0 4px 10px rgba(34,51,74,.06)。真·高斯衰减纹理（逐像素 alpha 预生成，
         // 缓存在 ctx data）：硬边圆叠层无法还原 blur，只会看着像脱节的灰环
+        // 稳定字符串缓存键（Id::unique 会导致纹理每帧重建，勿改）
+        #[allow(deprecated)]
         let tex_key = egui::Id::new("mprog-plate-shadow");
         let cached = ui
             .ctx()
