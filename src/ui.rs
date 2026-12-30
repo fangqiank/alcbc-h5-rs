@@ -841,7 +841,8 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
                         egui::pos2(card_x, head_top),
                         egui::vec2(cw, HEAD_H),
                     );
-                    paint_strip(p, strip, first_col);
+                    let first_worship = devs[0].worship;
+                    paint_strip(p, strip, first_col, first_worship);
                     let yh = egui::FontFamily::Name("yahei".into());
                     let date_g = p.layout_no_wrap(
                         d.to_string(),
@@ -875,6 +876,7 @@ fn list_view(app: &mut App, ui: &mut egui::Ui) {
                                     egui::vec2(cw, HEAD_H),
                                 ),
                                 band,
+                                ev.worship,
                             );
                             ui.add_space(HEAD_H);
                         }
@@ -953,7 +955,19 @@ fn mix_col(c: Color32, target: Color32, t: f32) -> Color32 {
 }
 
 /// 日期头/色带条带立体感：上亮下暗纵向渐变 + 底缘 2.5px 暗边（H5 平面，桌面版加深轮廓）
-fn paint_strip(p: &egui::Painter, r: egui::Rect, col: Color32) {
+/// 主日敬拜：官网同款 90deg 横向渐变 #9fccfa→#0976f1
+fn paint_strip(p: &egui::Painter, r: egui::Rect, col: Color32, worship: bool) {
+    if worship {
+        let mut m = egui::Mesh::default();
+        m.colored_vertex(r.left_top(), Color32::from_rgb(0x9F, 0xCC, 0xFA));
+        m.colored_vertex(r.right_top(), Color32::from_rgb(0x9F, 0xCC, 0xFA));
+        m.colored_vertex(r.right_bottom(), Color32::from_rgb(0x09, 0x76, 0xF1));
+        m.colored_vertex(r.left_bottom(), Color32::from_rgb(0x09, 0x76, 0xF1));
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        p.add(egui::Shape::mesh(m));
+        return;
+    }
     let top = mix_col(col, Color32::WHITE, 0.16);
     let bot = mix_col(col, Color32::BLACK, 0.26);
     let mut m = egui::Mesh::default();

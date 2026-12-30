@@ -25,6 +25,9 @@ pub struct Event {
     pub cancelled: bool,
     pub hide_endtime: bool,
     pub image: String,
+    /// 主日敬拜：统一官网渐变主色（90deg #9fccfa→#0976f1），忽略
+    /// ri_custom.color 的旧占位灰（2026-12-30）
+    pub worship: bool,
     /// 单场「活动细节」（ri_custom.details）：主日敬拜节目单主数据源，
     /// 空 = 回落官网节目单端点（worship map）
     pub rd: String,
@@ -377,29 +380,36 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             if ri_hidden {
                 continue; // hidden 场：不渲染、不进统计（H5 口径）
             }
+            let title = rc
+                .and_then(|v| v.get("title"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    e.get("name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned()
+                });
+            // 主日敬拜统一官网渐变主色（H5 同口径 2026-12-30）：忽略 ri_custom
+            // 的旧占位灰 858e96；渲染层用渐变 #9fccfa→#0976f1
+            let worship = title.contains("主日敬拜");
             // 取消场保留渲染（H5 口径）：徽章+划线+降透明由 UI 层按 cancelled 标记处理，
             // 统计上计入「已结束」（mprog/monthCounts 同口径）
             out.push(Event {
                 id: format!("{id}_{i}"),
                 start: s,
                 end: t,
-                title: rc
-                    .and_then(|v| v.get("title"))
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| {
-                        e.get("name")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .trim()
-                            .to_owned()
-                    }),
+                title,
                 subtitle: subtitle.trim().to_owned(),
-                color: rc
-                    .and_then(|v| v.get("color"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|s| fastframe_theme::parse_color(&format!("#{s}")))
-                    .unwrap_or(color),
+                color: if worship {
+                    Color32::from_rgb(0x9F, 0xCC, 0xFA)
+                } else {
+                    rc.and_then(|v| v.get("color"))
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|s| fastframe_theme::parse_color(&format!("#{s}")))
+                        .unwrap_or(color)
+                },
                 location: location.clone(),
                 organizer: e
                     .get("organizer_name")
@@ -415,6 +425,7 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 mode: mode.to_owned(),
                 cancelled: cx_all || ri_cancelled,
                 hide_endtime,
+                worship,
                 image: rc
                     .and_then(|v| v.get("image_url"))
                     .and_then(serde_json::Value::as_str)
@@ -740,6 +751,7 @@ mod tests {
             mode: String::new(),
             cancelled: false,
             hide_endtime: false,
+            worship: false,
             image: String::new(),
             rd: String::new(),
         };
