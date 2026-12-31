@@ -2851,6 +2851,9 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
         };
         // 阴影带宽 = 主带宽 + blur 扩散（模拟 feDropShadow 的 4px 高斯外溢）
         let half_w_s = half_w + 3.0;
+        // 取色改为按顶点 x（H5 同款屏幕水平渐变，右浅左深跨整盘）：沿弧渐变
+        // （起点浅→终点深）在 100% 整圆时首尾于 12 点位相接，浅色贴深色出
+        // 明显色差接口（2026-12-31）；水平渐变处处连续，部分弧也更贴 H5 观感
         let ribbon = |p: &egui::Painter, dy: f32, hw: f32,
                       col_at: &dyn Fn(f32) -> Color32, caps: bool| {
             let mut mesh = egui::Mesh::default();
@@ -2859,7 +2862,7 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
                 let t = i as f32 / n as f32;
                 let a = a0 - sweep * t; // 逆时针：角度递减
                 let (dx, dyv) = (a.cos(), a.sin());
-                let col = col_at(t);
+                let col = col_at(ctr.x + r_mid * dx);
                 mesh.colored_vertex(
                     egui::pos2(ctr.x + (r_mid + hw) * dx, ctr.y + dy + (r_mid + hw) * dyv),
                     col,
@@ -2879,7 +2882,11 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
                 return;
             }
             // 圆角端帽：主弧两端各补一个半径=半厚的圆（阴影层不补，避免帽点叠脏边）
-            let (a1, c0, c1) = (a0 - sweep, col_at(0.0), col_at(1.0));
+            let a1 = a0 - sweep;
+            let (c0, c1) = (
+                col_at(ctr.x + r_mid * a0.cos()),
+                col_at(ctr.x + r_mid * a1.cos()),
+            );
             p.circle_filled(
                 egui::pos2(ctr.x + r_mid * a0.cos(), ctr.y + dy + r_mid * a0.sin()),
                 hw,
@@ -2907,7 +2914,11 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
             let s = shadow_col(0.05);
             ribbon(&p, 4.0, half_w + 1.0, &|_| s, false);
         }
-        ribbon(&p, 0.0, half_w, &|t| mix(c_light, c_deep, t), !full);
+        ribbon(&p, 0.0, half_w, &|x| {
+            // H5 linearGradient x1=1→x2=0：跨整盘右浅左深，连续无接口
+            let t = ((ctr.x + ring_r - x) / (2.0 * ring_r)).clamp(0.0, 1.0);
+            mix(c_light, c_deep, t)
+        }, !full);
     }
 
     // 中心百分比（H5 v278：21px 细体灰）
