@@ -2669,8 +2669,9 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
         for e in v.iter() {
             if calendar::key_of(e.start).starts_with(&pre) {
                 tot += 1;
-                if e.cancelled || now > e.end {
-                    // H5 口径：取消场视为已了结
+                // cancelled/hidden 场已在 parse 剔除（2026-12-31 口径），
+                // 这里只剩纯时间判定
+                if now > e.end {
                     done += 1;
                 } else if now >= e.start {
                     live += 1;
@@ -2820,10 +2821,17 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
         let a0 = -98.0_f32.to_radians();
         // 圆头端帽视觉外伸补偿（H5 同款 dash = pct*C - 26）：两端各延伸
         // half_w 弧长（角度 = half_w/r_mid ≈ 每端 4.8% 圆周），不减的话
-        // ≥91% 视觉就闭环了（95% 时缺口 18° 被两端帽填满）
-        let sweep = (pct as f32 / 100.0 * std::f32::consts::TAU
-            - 2.0 * half_w / r_mid)
-            .max(0.0);
+        // ≥91% 视觉就闭环了（95% 时缺口 18° 被两端帽填满）。
+        // 100% 例外（H5 v328 同款）：整圆 sweep=TAU 且不补端帽——带缺口
+        // 公式在满环留 15.9° 缺口，端帽相接会出一道接口痕
+        let full = pct >= 100.0;
+        let sweep = if full {
+            std::f32::consts::TAU
+        } else {
+            (pct as f32 / 100.0 * std::f32::consts::TAU
+                - 2.0 * half_w / r_mid)
+                .max(0.0)
+        };
         let (c_light, c_deep) = (
             Color32::from_rgb(0xF8, 0x8E, 0x6C),
             Color32::from_rgb(0xF1, 0x56, 0x52),
@@ -2899,7 +2907,7 @@ fn mprog(app: &mut App, ui: &mut egui::Ui) {
             let s = shadow_col(0.05);
             ribbon(&p, 4.0, half_w + 1.0, &|_| s, false);
         }
-        ribbon(&p, 0.0, half_w, &|t| mix(c_light, c_deep, t), true);
+        ribbon(&p, 0.0, half_w, &|t| mix(c_light, c_deep, t), !full);
     }
 
     // 中心百分比（H5 v278：21px 细体灰）

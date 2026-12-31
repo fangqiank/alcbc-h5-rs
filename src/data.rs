@@ -319,9 +319,9 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
         let cx_all = status == "cancelled" || status == "canceled";
-        // hidden（v9 端点新状态）= 该场被其他活动取代：不渲染、不进统计（H5 口径
-        // 2026-12-27，与官网进度条同口径）。两级：活动级 hidden 整系列丢弃；
-        // 场次级 ri_status[i].status == "hidden" 丢弃该场。cancelled 保留显示。
+        // hidden/cancelled 同口径（H5 2026-12-31 定稿）：一律不渲染、不进统计
+        // （原「cancelled 保留显示挂徽标」口径弃用）。两级：活动级整系列丢弃，
+        // 场次级 ri_status[i].status 命中丢弃该场。
         let hid_all = status == "hidden";
 
         let color = e
@@ -348,7 +348,7 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             .and_then(serde_json::Value::as_str)
             == Some("yes");
 
-        if hid_all {
+        if hid_all || cx_all {
             continue;
         }
         for (i, &(s, t)) in occurrences.iter().enumerate() {
@@ -359,26 +359,17 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                 .copied()
                 .filter(|v| !v.is_empty())
                 .unwrap_or(fallback_sub);
-            let ri_cancelled = e
+            let ri_status = e
                 .get("ri_status")
                 .and_then(serde_json::Value::as_object)
                 .and_then(|m| {
                     m.get(&i.to_string())
                         .and_then(|v| v.get("status"))
                         .and_then(serde_json::Value::as_str)
-                })
-                == Some("cancelled");
-            let ri_hidden = e
-                .get("ri_status")
-                .and_then(serde_json::Value::as_object)
-                .and_then(|m| {
-                    m.get(&i.to_string())
-                        .and_then(|v| v.get("status"))
-                        .and_then(serde_json::Value::as_str)
-                })
-                == Some("hidden");
-            if ri_hidden {
-                continue; // hidden 场：不渲染、不进统计（H5 口径）
+                });
+            let ri_gone = matches!(ri_status, Some("hidden") | Some("cancelled") | Some("canceled"));
+            if ri_gone {
+                continue; // hidden/cancelled 场：不渲染、不进统计（H5 口径）
             }
             let title = rc
                 .and_then(|v| v.get("title"))
@@ -394,8 +385,8 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
             // 主日敬拜统一官网渐变主色（H5 同口径 2026-12-30）：忽略 ri_custom
             // 的旧占位灰 858e96；渲染层用渐变 #9fccfa→#0976f1
             let worship = title.contains("主日敬拜");
-            // 取消场保留渲染（H5 口径）：徽章+划线+降透明由 UI 层按 cancelled 标记处理，
-            // 统计上计入「已结束」（mprog/monthCounts 同口径）
+            // cancelled 场已在上游剔除（2026-12-31 口径），标记恒 false；
+            // 字段保留供 UI 徽章/划线旧路径（防御，正常数据不会命中）
             out.push(Event {
                 id: format!("{id}_{i}"),
                 start: s,
@@ -423,7 +414,7 @@ pub fn parse(text: &str) -> Result<Vec<Event>, String> {
                         .unwrap_or_default(),
                 ),
                 mode: mode.to_owned(),
-                cancelled: cx_all || ri_cancelled,
+                cancelled: false,
                 hide_endtime,
                 worship,
                 image: rc
@@ -647,29 +638,32 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_occurrences_keep_rendering_with_flag() {
-        // H5 口径：取消场保留渲染（UI 显示徽章/划线/降透明），cancelled 标记透传给统计与 UI
+    fn cancelled_occurrences_dropped_not_stats() {
+        // H5 口径（2026-12-31 定稿）：cancelled 与 hidden 同为不渲染、不进统计；
+        // 两级：event_status=cancelled 整系列丢弃，ri_status[i].status=cancelled 丢该场
         let text = r#"{"events":{
             "10":{"start":1798158600,"end":1798158600,"name":"整系列取消","event_status":"cancelled",
                   "repeats":[[1798158600,1798191600]]},
             "20":{"start":1798158600,"end":1798158600,"name":"单场取消",
-                  "repeats":[[1798158600,1798191600]],
+                  "repeats":[[1798158600,1798191600],[1798763400,1798796400]],
                   "ri_status":{"0":{"status":"cancelled"}}},
             "30":{"start":1798158600,"end":1798158600,"name":"正常活动",
                   "repeats":[[1798158600,1798191600]]}
         }}"#;
         let evs = parse(text).expect("parse");
-        let cx10 = evs
-            .iter()
-            .find(|e| e.id == "10_0")
-            .expect("series-cancelled kept");
-        let cx20 = evs
-            .iter()
-            .find(|e| e.id == "20_0")
-            .expect("ri-cancelled kept");
-        let ok30 = evs.iter().find(|e| e.id == "30_0").expect("normal kept");
-        assert!(cx10.cancelled && cx20.cancelled, "cancelled flag set");
-        assert!(!ok30.cancelled, "normal event unflagged");
+        assert!(
+            !evs.iter().any(|e| e.id == "10_0"),
+            "series-cancelled dropped"
+        );
+        assert!(
+            !evs.iter().any(|e| e.id == "20_0"),
+            "ri-cancelled occurrence dropped"
+        );
+        assert!(
+            evs.iter().any(|e| e.id == "20_1"),
+            "non-cancelled occurrence of same series kept"
+        );
+        assert!(evs.iter().any(|e| e.id == "30_0"), "normal kept");
     }
 
     #[test]
